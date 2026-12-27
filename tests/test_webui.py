@@ -60,7 +60,8 @@ def test_la_page_tient_sur_un_telephone():
 def test_l_onglet_pea_est_dans_la_page():
     page = _page()
     for ident in ("vue-pea", "pea", "pea-depart", "pea-suivi", "pea-montant", "pea-garder",
-                  "pea-form-versement", "pea-form-achat", "pea-tuiles", "pea-journal"):
+                  "pea-form-versement", "pea-form-achat", "pea-tuiles", "pea-journal",
+                  "pea-journal-carte", "pea-limites"):
         assert 'id="%s"' % ident in page, ident
     # `display: flex` l'emporte sur l'attribut hidden : sans cette regle, le
     # formulaire du versement restait a l'ecran une fois le versement fait.
@@ -73,5 +74,18 @@ def test_l_onglet_pea_n_envoie_d_ordre_a_personne():
     aucun montant ne reste dans le navigateur."""
     page = _page()
     bloc = page[page.index('// Vue "PEA"'):page.index("// -- bascule entre les trois vues")]
-    assert bloc.count("post(") == 1 and 'post("/api/pea/" + route' in bloc
+    routes = re.findall(r'\bpost\(([^,]*),', bloc)
+    assert routes == ['"/api/pea/" + route', '"/api/pea/indice"']
     assert "/api/ops/" not in bloc and "localStorage" not in bloc
+
+
+def test_les_courbes_de_l_indice_sont_visibles_avant_de_commencer():
+    """C'est avant de commencer qu'on se demande si le placement vaut le coup : la carte
+    ne doit donc pas etre dans le bloc cache tant que le suivi n'a pas demarre."""
+    page = _page()
+    suivi = page[page.index('<div id="pea-suivi" hidden>'):page.index('<section class="card" id="pea-indice">')]
+    assert suivi.count("<div") == suivi.count("</div>")
+    for periode in ("1", "5", "10", "tout"):
+        assert 'data-periode="%s"' % periode in page
+    for ident in ("cv-indice", "tip-indice", "legend-indice", "tv-indice", "pea-durees"):
+        assert 'id="%s"' % ident in page

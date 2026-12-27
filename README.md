@@ -124,6 +124,12 @@ recalcule. Ce qui reste d'un mois sert au suivant. Une fois le versement fait et
 l'ordre exécuté, on les note : l'onglet suit le total versé (plafond du PEA), la
 valeur, les frais et l'écart avec l'indice.
 
+Pour juger à la louche si le placement en vaut la peine, l'onglet montre aussi
+l'indice depuis juillet 1991, krachs de 2000 et 2008 compris, à côté d'un
+placement sans risque. Un tableau dit ce que les montants réglés seraient devenus
+sur 1, 5, 10 et 15 ans, pour tous les mois de départ possibles. Ces chiffres
+viennent des données du test du filtre (`docs/filtre_sortie_brute.txt`).
+
 - **Il ne parle jamais à la banque** : aucun identifiant, aucun ordre envoyé,
   l'ordre se passe à la main. C'est pourquoi cet onglet reste modifiable depuis
   Internet, contrairement aux Opérations.
@@ -709,6 +715,7 @@ src/quantbot/
                   la liquidation est dans operations.appliquer_defi()
   pea.py          copilote PEA : ordre du mois, journal des versements et des
                   achats, écart avec l'indice. Ne parle jamais à la banque.
+  pea_indice.py   l'indice depuis 1991 : courbes, chutes, versements mensuels
   volatilite.py   pilotage de l'exposition a volatilite cible (inactif par defaut)
   diversification.py  contrainte de correlation a la selection (inactive par defaut)
   pointintime.py  univers point-in-time, pour mesurer le biais du survivant

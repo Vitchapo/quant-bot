@@ -505,10 +505,11 @@ function drawLines(cv, tip, opt) {
     ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
     ctx.fillText(opt.yFmt ? opt.yFmt(t) : fmtNum(t, 0), x0 - 8, y);
   }
-  // axe x : une graduation par annee, espacees
+  // axe x : une graduation par annee, espacees ; par mois quand une seule annee est a l'ecran
   ctx.textAlign = "center"; ctx.textBaseline = "top";
   const years = [];
-  for (let i = 0; i < n; i++) { const y = opt.dates[i].slice(0, 4); if (!years.length || years[years.length - 1].y !== y) years.push({ y: y, i: i }); }
+  if (opt.mois) axeSeances(ctx, opt.dates, tx, y0, y1, x1);
+  else for (let i = 0; i < n; i++) { const y = opt.dates[i].slice(0, 4); if (!years.length || years[years.length - 1].y !== y) years.push({ y: y, i: i }); }
   // Au plus neuf annees, jamais a moins de 44 px l'une de l'autre : sur un
   // telephone, neuf libelles de quatre chiffres se chevauchaient.
   const stride = Math.max(1, Math.ceil(years.length /
@@ -3053,7 +3054,7 @@ function repeindreOps() {
 // changement de theme ou de taille, et l'autre quand on bascule vers elle.
 function repeindre() {
   if (document.body.dataset.vue === "ops") repeindreOps();
-  else if (document.body.dataset.vue === "pea") return;      // aucun canvas dans cette vue
+  else if (document.body.dataset.vue === "pea") renderPeaIndice();
   else if (current) paint(current);
 }
 
@@ -3465,10 +3466,12 @@ function peaMontantTexte(x) { return (x % 1 ? x.toFixed(2) : String(x)).replace(
 function renderPea(d) {
   peaEtat = d;
   el("pea-depart").hidden = d.demarre;
-  el("pea-suivi").hidden = !d.demarre;
+  el("pea-suivi").hidden = el("pea-journal-carte").hidden = !d.demarre;
+  el("pea-limites").hidden = false;
   if (d.demarre) renderPeaSuivi(d);
   else poserTexte(el("pea-machine"), "Le suivi restera sur la machine qui sert cette page (" +
                   d.machine + ") : commence la ou tu l'ouvriras chaque mois.");
+  chargerPeaIndice(d);
   // Les cours arrivent en tache de fond : on repasse les prendre.
   clearTimeout(peaTimer);
   if (!d.cours.en_cours) peaRelances = 0;
@@ -3570,6 +3573,79 @@ function renderPeaSuivi(d) {
   poserTexte(el("pea-journal-dit"), "Fichier : " + d.journal + ", sur " + d.machine + "." +
     (annulees ? " " + annulees + (annulees > 1 ? " lignes annulees y restent." : " ligne annulee y reste.") : ""));
 }
+
+// -- l'indice : ses courbes, et ce que des versements mensuels y seraient devenus
+let peaIndice = null, peaIndiceCle = null, peaPeriode = "tout";
+
+// Relu seulement quand quelque chose change : un cours plus recent, ou les montants.
+function chargerPeaIndice(d) {
+  const cle = JSON.stringify([d.cours.date, d.reglages || null]);
+  if (cle === peaIndiceCle) return;
+  peaIndiceCle = cle;
+  post("/api/pea/indice", {}).then(function (r) {
+    peaIndice = r; peaDire("pea-msg-indice", ""); renderPeaIndice();
+  }).catch(function (e) { peaIndiceCle = null; peaDire("pea-msg-indice", e.message, true); });
+}
+function peaMilliers(v) {
+  const k = v / 1000;
+  return fmtNum(k, Math.abs(k - Math.round(k)) < 0.01 ? 0 : 1) + NB + "k€";
+}
+// A la louche : 84 087 se lit "84 100".
+function peaRond(x) { const p = x >= 10000 ? 100 : 10; return peaEuros(Math.round(x / p) * p); }
+
+function renderPeaIndice() {
+  // Un canvas masque a une largeur nulle : on dessine quand la vue est a l'ecran.
+  if (!peaIndice || !peaEtat || document.body.dataset.vue !== "pea") return;
+  el("pea-indice-corps").hidden = false;
+  document.querySelectorAll("[data-periode]").forEach(function (b) {
+    b.setAttribute("aria-pressed", String(b.dataset.periode === peaPeriode)); });
+  const p = peaIndice.periodes[peaPeriode], jour = p.pas === "jour";
+  const lignes = [{ name: peaEtat.fonds.indice, values: p.indice, color: cssVar("--series-1") },
+                  { name: "sans risque", values: p.sans_risque, color: cssVar("--series-2") }];
+  legendeDom(el("legend-indice"), lignes.map(function (l) { return [l.name, l.color]; }));
+  drawLines(el("cv-indice"), el("tip-indice"), {
+    dates: p.dates, series: lignes, log: true, height: 300, mois: p.ans === 1, yFmt: peaMilliers,
+    tipFmt: function (v) { return peaEuros(Math.round(v)); },
+    dateFmt: function (j) { return jour || j.slice(8) !== "01" ? jourLong(j) : "debut " + moisLong(j); } });
+  poserTexte(el("pea-indice-dit"), p.phrase);
+  poserTexte(el("pea-indice-note"), peaEuros(peaIndice.mise) + " places d'un coup au debut de la periode. " +
+    (jour ? "" : "Un point par mois" + (p.ans === "tout" ? " ; au jour le jour, la chute de 2007-2009 a atteint 59" +
+                                        NB + "%" : "") + ". ") +
+    "Une meme hauteur vaut partout le meme pourcentage (echelle logarithmique).");
+
+  // Vue tableau : la derniere valeur de chaque annee, ou de chaque mois sur un an.
+  const cles = [], derniers = {};
+  p.dates.forEach(function (j, i) {
+    const c = j.slice(0, p.ans === 1 ? 7 : 4);
+    if (!(c in derniers)) cles.push(c);
+    derniers[c] = i;
+  });
+  buildTable(el("tv-indice"), [p.ans === 1 ? "Fin de mois" : "Fin d'annee", peaEtat.fonds.indice, "Sans risque"],
+    cles.map(function (c) {
+      return { cells: [p.ans === 1 ? moisLong(c) : c, peaEuros(Math.round(p.indice[derniers[c]])),
+                       peaEuros(Math.round(p.sans_risque[derniers[c]]))] }; }));
+
+  // Tous les departs possibles, avec les montants regles plus haut.
+  const x = peaIndice, D = x.durees;
+  poserTexte(el("pea-durees-dit"), (x.depart === x.mensuel ? peaEuros(x.mensuel)
+      : peaEuros(x.depart) + " puis " + peaEuros(x.mensuel)) +
+    " au debut de chaque mois. Chaque ligne passe en revue tous les mois de depart possibles depuis " +
+    moisLong(x.depuis) + ". En perte : la part des departs ou tu aurais eu moins que le total des versements.");
+  // La perte en troisieme colonne : sur un telephone, c'est "Meilleur" qui sort de l'ecran, pas elle.
+  buildTable(el("pea-durees"), ["Duree", "Verse", "En perte", "Pire depart", "Au milieu", "Meilleur"],
+    D.map(function (l) {
+      return { cells: [l.ans + NB + "an" + (l.ans > 1 ? "s" : ""), peaEuros(l.verse), fmtPct(l.en_perte, 0),
+                       peaRond(l.pire), peaRond(l.milieu), peaRond(l.meilleur)] }; }));
+  const mieux = D.map(function (l) {
+    return fmtPct(l.sans_risque_mieux, 0) + " sur " + l.ans + " an" + (l.ans > 1 ? "s" : ""); });
+  poserTexte(el("pea-durees-note"), "Le placement sans risque aurait fait mieux dans une partie de ces departs : " +
+    mieux.slice(0, -1).join(", ") + " et " + mieux[mieux.length - 1] + ". Ces periodes se recouvrent : 35 ans ne " +
+    "contiennent que trois decennies separees, et la suite peut etre pire. Inflation et prelevements sociaux non deduits.");
+}
+document.querySelectorAll("[data-periode]").forEach(function (b) {
+  b.onclick = function () { peaPeriode = b.dataset.periode; renderPeaIndice(); };
+});
+
 function peaPastille(n, faite) {
   const p = el("pea-pastille-" + n);
   p.className = "pastille " + (faite ? "oui" : "attente");
@@ -3678,7 +3754,7 @@ function setVue(v) {
   }
   if (v === "analyse" && current) paint(current);
   if (v === "ops") repeindreOps();
-  if (v === "pea") peaCharger();
+  if (v === "pea") { peaCharger(); renderPeaIndice(); }
 }
 el("vue-analyse").onclick = function () { setVue("analyse"); };
 el("vue-ops").onclick = function () { setVue("ops"); };
@@ -4260,8 +4336,42 @@ PAGE = """<!doctype html>
         <div class="tiles" id="pea-tuiles" style="margin-top:12px"></div>
         <p class="pea-note" id="pea-compte-dit"></p>
       </section>
+    </div>
 
-      <section class="card">
+    <!-- Visible avant meme de commencer : c'est la qu'on se demande si ca vaut le coup. -->
+    <section class="card" id="pea-indice">
+      <h3>L'indice, pour te faire une idee</h3>
+      <p class="regarder">A regarder : <b>la profondeur des creux, et le temps passe avant d'en
+        sortir.</b> C'est ce qu'il faudrait supporter sans vendre.</p>
+      <div id="pea-msg-indice" class="msg" role="status">Lecture de l'historique...</div>
+      <div id="pea-indice-corps" hidden>
+        <div class="bascule" role="group" aria-label="Periode de la courbe">
+          <button type="button" data-periode="1" aria-pressed="false">1 an</button>
+          <button type="button" data-periode="5" aria-pressed="false">5 ans</button>
+          <button type="button" data-periode="10" aria-pressed="false">10 ans</button>
+          <button type="button" data-periode="tout" aria-pressed="true">Depuis 1991</button>
+        </div>
+        <div class="legend" id="legend-indice"></div>
+        <div class="plot"><canvas id="cv-indice"></canvas><div class="tip" id="tip-indice"></div></div>
+        <div class="verdict flat" id="pea-indice-dit"></div>
+        <p class="note-graphe" id="pea-indice-note"></p>
+        <details class="tv"><summary>Vue tableau</summary><div id="tv-indice"></div></details>
+
+        <h4>Et en versant chaque mois ?</h4>
+        <p class="regarder" id="pea-durees-dit"></p>
+        <div id="pea-durees"></div>
+        <p class="note-graphe" id="pea-durees-note"></p>
+        <details class="plus" style="margin-top:12px"><summary>D'ou viennent ces chiffres</summary>
+          <p>Jusqu'en novembre 2026 : le fonds europeen de Vanguard, converti en euros, dividendes
+            reinvestis et frais du fonds compris. Ce sont les donnees du test du filtre
+            (docs/protocole_filtre_200_jours.md). Ensuite, et pour les courbes d'un et cinq ans : le
+            fonds Amundi, d'apres Yahoo.</p>
+          <p>Sans risque : un placement au taux a 3 mois entre banques, sans frais, a peu pres ce que
+            rapporte un fonds monetaire.</p></details>
+      </div>
+    </section>
+
+      <section class="card" id="pea-journal-carte" hidden>
         <div class="head">
           <div>
             <h3>Journal</h3>
@@ -4275,7 +4385,7 @@ PAGE = """<!doctype html>
         <p class="pea-note" id="pea-journal-dit"></p>
       </section>
 
-      <section class="card">
+      <section class="card" id="pea-limites" hidden>
         <h3>Ce que le copilote ne fait pas</h3>
         <p class="pea-note"><b>Il ne passe aucun ordre</b> et ne se connecte pas a BoursoBank.</p>
         <p class="pea-note"><b>Il ne vend jamais et n'attend pas le bon moment.</b> Le filtre a 200
@@ -4285,7 +4395,6 @@ PAGE = """<!doctype html>
           actions europeennes ont perdu 59&nbsp;% entre 2007 et 2009. Un retrait avant les 5 ans du plan le
           ferme, sauf exceptions. Ce n'est pas un conseil en investissement.</p>
       </section>
-    </div>
   </main>
 </div>
 

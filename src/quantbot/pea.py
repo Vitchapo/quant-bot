@@ -9,6 +9,8 @@ Ce module y repond et tient le journal de ce qui a VRAIMENT ete fait. Il ne
 parle jamais a la banque : aucun identifiant, aucun ordre envoye. L'ordre se
 passe a la main, puis se note ici.
 
+Les courbes de l'indice sur 35 ans sont dans pea_indice.py.
+
 Trois fichiers dans data/pea/, hors du depot parce que le depot est public :
   reglages.json   montant de depart, montant habituel, montants changes pour un mois
   journal.csv     versements et achats notes ; une ligne annulee y reste, datee
@@ -46,6 +48,7 @@ NB = "\u00a0"                       # espace insecable
 CENT = 0.005                        # tolerance : un demi-centime
 ECART_PRIX_MAX = 0.25               # prix saisi contre cours du jour : au-dela, faute de frappe
 SEANCES_VIEUX = 2                   # au-dela, le dernier cours connu est trop vieux
+CINQ_ANS = 1830                     # jours : la plus longue courbe jour par jour
 DUREE_VIE = 900.0                   # un cours se relit au plus tous les quarts d'heure
 ENTRE_DEUX_ESSAIS = 120.0           # apres un echec
 
@@ -517,6 +520,28 @@ class Copilote:
         return r
 
     # -- lecture -----------------------------------------------------------------
+    @staticmethod
+    def _depuis(ops: list, jour: str) -> str:
+        """Jusqu'ou remonter dans les cours : le premier versement, les cinq ans de la courbe, et le
+        mois ou le fonds PEA prend la suite de l'historique du test."""
+        from .pea_indice import RELAIS
+
+        cinq_ans = (date.fromisoformat(jour) - timedelta(days=CINQ_ANS)).isoformat()
+        return min([o["date"] for o in actives(ops)] + [cinq_ans, RELAIS + "-01"])
+
+    def indice(self) -> dict:
+        """Les courbes de l'indice depuis 1991, et le sort de versements mensuels aux montants regles."""
+        from . import pea_indice
+
+        with self._verrou:
+            r, ops = self._reglages(), lire_journal(self._chemin_journal)
+        connu = self.cours.lire(self._depuis(ops, self._horloge().date().isoformat()))["fonds"]
+        try:
+            return pea_indice.resume(connu["jours"] if connu else None,
+                                     r["depart"] if r else 0.0, r["mensuel"] if r else 0.0)
+        except (OSError, ValueError) as exc:
+            raise FichierIllisible("Historique de l'indice illisible : %s" % exc)
+
     def etat(self, cours_saisi=None, forcer: bool = False) -> dict:
         maintenant = self._horloge()
         jour = maintenant.date().isoformat()
@@ -525,8 +550,7 @@ class Copilote:
             reglages = self._reglages()
             ops = lire_journal(self._chemin_journal)
         faites = actives(ops)
-        depuis = min([o["date"] for o in faites] + [jour])
-        lus = self.cours.lire(depuis, forcer)
+        lus = self.cours.lire(self._depuis(ops, jour), forcer)
         connu = lus["fonds"]
         d = {"ok": True, "demarre": reglages is not None, "machine": platform.node() or "inconnue",
              "journal": self._chemin_journal.as_posix(), "aujourdhui": jour, "mois": mois,
@@ -661,7 +685,7 @@ class Copilote:
         with self._verrou:
             self._commence()
             ops = lire_journal(self._chemin_journal)
-            connu = self.cours.lire(min([o["date"] for o in actives(ops)] + [jour]))["fonds"]
+            connu = self.cours.lire(self._depuis(ops, jour))["fonds"]
             repere = cloture(connu["jours"], jour) if connu else None
             if repere and abs(prix / repere - 1.0) > ECART_PRIX_MAX:
                 raise Refus("Prix de %s, alors que le fonds cotait %s : verifie la saisie."
@@ -724,7 +748,7 @@ class Copilote:
         if not isinstance(corps, dict):
             return 400, "requete illisible"
         c = corps.get
-        gestes = {"etat": None,
+        gestes = {"etat": None, "indice": None,
                   "commencer": lambda: self.commencer(c("depart"), c("mensuel")),
                   "montant": lambda: self.regler(c("montant"), c("garder") is True),
                   "versement": lambda: self.verser(c("date"), c("montant")),
@@ -735,6 +759,8 @@ class Copilote:
         try:
             if route == "etat":
                 return 200, self.etat(c("cours"), bool(c("forcer")))
+            if route == "indice":
+                return 200, self.indice()
             d = gestes[route]()
             try:
                 # Le cours tape a la main reste celui du calcul apres le geste.
