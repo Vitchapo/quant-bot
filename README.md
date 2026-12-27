@@ -1,4 +1,4 @@
-# quantbot — bot de trading actions multi-facteurs
+# quantbot - bot de trading actions multi-facteurs
 
 Première version d'un bot de trading systématique sur actions, fondé sur des
 statistiques et non sur des paris. Horizon de quelques semaines à quelques
