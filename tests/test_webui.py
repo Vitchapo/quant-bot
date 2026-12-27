@@ -55,3 +55,23 @@ def test_la_page_tient_sur_un_telephone():
     assert "aside { position: static" in page
     assert 'id="reglages-bascule"' in page and 'aria-expanded="false"' in page
     assert 'id="reglages-corps"' in page
+
+
+def test_l_onglet_pea_est_dans_la_page():
+    page = _page()
+    for ident in ("vue-pea", "pea", "pea-depart", "pea-suivi", "pea-montant", "pea-garder",
+                  "pea-form-versement", "pea-form-achat", "pea-tuiles", "pea-journal"):
+        assert 'id="%s"' % ident in page, ident
+    # `display: flex` l'emporte sur l'attribut hidden : sans cette regle, le
+    # formulaire du versement restait a l'ecran une fois le versement fait.
+    assert ".pea-ligne[hidden], .pea-ordre[hidden] { display: none; }" in page
+    assert ".niveau[hidden] { display: none; }" in page      # meme piege, dans l'export
+
+
+def test_l_onglet_pea_n_envoie_d_ordre_a_personne():
+    """Toutes ses requetes vont a /api/pea/, jamais aux operations du compte, et
+    aucun montant ne reste dans le navigateur."""
+    page = _page()
+    bloc = page[page.index('// Vue "PEA"'):page.index("// -- bascule entre les trois vues")]
+    assert bloc.count("post(") == 1 and 'post("/api/pea/" + route' in bloc
+    assert "/api/ops/" not in bloc and "localStorage" not in bloc

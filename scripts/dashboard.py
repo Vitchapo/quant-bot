@@ -34,7 +34,7 @@ from pathlib import Path
 
 import _bootstrap  # noqa: F401
 
-from quantbot import datafeed, domaines, explore, operations, webui
+from quantbot import datafeed, domaines, explore, operations, pea, webui
 from quantbot import version as version_code
 from quantbot.backtest import BenchmarkMissingError
 from quantbot.config import Config
@@ -149,6 +149,13 @@ def serve(cfg, prices, port, open_browser=True):
     # Domaine d'activite des lignes (camembert de "Ou est l'argent") : lu dans
     # data/sp500_secteurs.csv, complete en tache de fond depuis Wikipedia.
     classement = domaines.Classement()
+
+    # Copilote PEA : sans lien avec le compte de simulation ni avec le moteur.
+    # S'il ne se charge pas, le reste du tableau de bord marche quand meme.
+    try:
+        copilote, panne_pea = pea.charger(), None
+    except Exception as exc:
+        copilote, panne_pea = None, "Copilote PEA indisponible : %s" % exc
 
     # La version CHARGEE par ce processus, lue une fois : apres une mise a
     # jour du disque, elle reste l'ancienne tant qu'on ne redemarre pas le
@@ -289,6 +296,22 @@ def serve(cfg, prices, port, open_browser=True):
                 self._send(200, json.dumps(classement.pour(tickers),
                                            ensure_ascii=False).encode("utf-8"),
                            "application/json; charset=utf-8")
+                return
+            if self.path.startswith("/api/pea/"):
+                # Hors verrou lui aussi. Aucune de ces routes n'envoie d'ordre :
+                # elles lisent et ecrivent data/pea/, rien d'autre.
+                try:
+                    code, out = (copilote.repondre(self.path[len("/api/pea/"):], payload,
+                                                   self.headers.get("Content-Type"))
+                                 if copilote else (500, panne_pea))
+                except Exception as exc:
+                    code, out = 500, "%s : %s" % (type(exc).__name__, exc)
+                if isinstance(out, str):
+                    self._send(code, out.encode("utf-8"), "text/plain; charset=utf-8")
+                else:
+                    self._send(code, json.dumps(out, ensure_ascii=False,
+                                                allow_nan=False).encode("utf-8"),
+                               "application/json; charset=utf-8")
                 return
             if self.path == "/api/version":
                 # Sans courtier ni verrou : la pastille de version s'affiche

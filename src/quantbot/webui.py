@@ -269,6 +269,40 @@ body[data-vue="analyse"] #ops { display: none; }
 body[data-vue="ops"] #panels, body[data-vue="ops"] aside { display: none; }
 body[data-vue="ops"] .layout { grid-template-columns: minmax(0, 1fr); }
 
+/* --- Troisieme vue : le copilote PEA -------------------------------------- */
+#pea { display: none; }
+body[data-vue="pea"] #pea { display: block; max-width: 960px; }
+body[data-vue="pea"] .layout { grid-template-columns: minmax(0, 1fr); }
+/* Rien de ce qui decrit le backtest ou le compte de simulation n'a sa place ici. */
+body[data-vue="pea"] #panels, body[data-vue="pea"] #ops, body[data-vue="pea"] aside,
+body[data-vue="pea"] > footer, body[data-vue="pea"] #nav-niveau,
+body[data-vue="pea"] header .sub, body[data-vue="pea"] header .badge.periode,
+body[data-vue="pea"] header .badge.avance { display: none; }
+.pea-ligne { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; margin: 10px 0 0; }
+.pea-ligne[hidden], .pea-ordre[hidden] { display: none; }
+.niveau[hidden] { display: none; }           /* l'export n'a pas de serveur : pas d'onglets */
+/* Un champ seul : son nom sur sa propre ligne, sinon il repousse le bouton loin du champ. */
+.pea-nom { flex: 0 0 100%; margin-bottom: -6px; font-size: 12.5px; color: var(--ink-2); }
+.pea-champ { display: grid; gap: 4px; font-size: 12.5px; color: var(--ink-2); }
+.pea-ligne input[type=text], .pea-ligne input[type=date] { width: 8em; padding: 6px 8px; font: inherit; font-size: 14px; color: var(--ink);
+  background: var(--field); border: 1px solid var(--axis); border-radius: 6px;
+  font-variant-numeric: tabular-nums; }
+.pea-ligne input[type=date] { width: 10.5em; }
+.pea-ligne .boite { display: flex; align-items: center; gap: 6px; color: var(--ink); }
+.pea-note { font-size: 12.5px; color: var(--ink-2); margin: 8px 0 0; max-width: 76ch; }
+#pea .qr { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--grid); }
+#pea .msg { padding: 8px 0 0; } #pea .msg:empty { display: none; }
+#pea details.plus { margin: 12px 0 0; }
+.pea-ordre { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 18px;
+  margin: 10px 0 0; font-size: 13.5px; }
+.pea-ordre dt { color: var(--ink-2); }
+.pea-ordre dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pea-ordre dd span { font-weight: 400; color: var(--ink-2); }
+.pea-lien { border: 0; background: none; padding: 0; color: var(--series-1); font-size: 12.5px; }
+.pea-lien:hover { text-decoration: underline; }
+#pea-journal th:nth-child(2), #pea-journal td.texte { text-align: left; }
+#pea-journal td.texte { white-space: normal; }
+
 .controles { display: grid; gap: 8px; }
 .controle { display: grid; grid-template-columns: 22px minmax(0,1fr); gap: 10px; align-items: start; }
 .controle .q { font-weight: 600; font-size: 13px; }
@@ -372,7 +406,7 @@ details.tv .defile { overflow: visible; }   /* sa boite defile deja, dans les de
   th, td { padding: 5px 7px; }
   td { white-space: nowrap; }
   /* Sous 16 px, iOS zoome sur la page a chaque fois qu'on touche le champ. */
-  select, input[type=number] { font-size: 16px; }
+  select, input[type=number], .pea-ligne input[type=text], .pea-ligne input[type=date] { font-size: 16px; }
   footer { padding: 0 14px 32px; }
 }
 @media (max-width: 340px) { .tiles { grid-template-columns: minmax(0, 1fr); } }
@@ -3019,6 +3053,7 @@ function repeindreOps() {
 // changement de theme ou de taille, et l'autre quand on bascule vers elle.
 function repeindre() {
   if (document.body.dataset.vue === "ops") repeindreOps();
+  else if (document.body.dataset.vue === "pea") return;      // aucun canvas dans cette vue
   else if (current) paint(current);
 }
 
@@ -3367,11 +3402,274 @@ el("ops-auto").onchange = function () {
   else { clearTimeout(opsTimerPouls); opsPastille(""); poserTexte(el("ops-vu"), "suivi en pause"); }
 };
 
-// -- bascule entre les deux vues -------------------------------------------
+// ---------------------------------------------------------------------------
+// Vue "PEA" : un fonds, un achat par mois, jamais de vente
+// ---------------------------------------------------------------------------
+// La page calcule l'ordre ; l'utilisateur le passe lui-meme a la banque, puis
+// note ce qui a ete execute. A la difference des Operations, rien n'y est bloque depuis
+// Internet : aucune de ces routes n'envoie d'ordre a qui que ce soit.
+//
+// Les champs sont dans la page, jamais reconstruits : un cours qui arrive ne
+// doit pas effacer ce qu'on est en train de taper.
+let peaEtat = null, peaTimer = null, peaRelances = 0, peaSituation = null;
+let peaFile = Promise.resolve();            // les requetes partent une par une, dans l'ordre
+let peaReglage = null, peaReglageCle = null;  // montant en cours d'envoi
+let peaCoursApplique = "";                  // le cours tape a la main, une fois valide
+
+function peaEuros(x, signe) {
+  if (!propre(x)) return "n/a";
+  const v = Math.round(Math.abs(x) * 100) / 100;
+  return (v && x < 0 ? "-" : v && signe ? "+" : "") +
+    v.toLocaleString("fr-FR", { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 }) + NB + "€";
+}
+function peaPrix(x) {
+  return x.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 4 }) + NB + "€";
+}
+function peaParts(n) { return n + NB + "part" + (n > 1 ? "s" : ""); }
+function peaJour(j) { return j.slice(8, 10) + "/" + j.slice(5, 7) + "/" + j.slice(0, 4); }
+function peaDire(id, texte, erreur) {
+  el(id).className = erreur ? "msg err" : "msg";
+  poserTexte(el(id), texte);
+}
+// Un champ touche par l'utilisateur ne se remplit plus tout seul, jusqu'a l'envoi.
+function peaRemplir(id, valeur) {
+  const c = el(id);
+  if (!c.dataset.touche && document.activeElement !== c && c.value !== valeur) c.value = valeur;
+}
+// Apres un geste accepte : les champs redeviennent ceux de la page, et se remplissent.
+function peaLiberer(ids) {
+  ids.forEach(function (id) { delete el(id).dataset.touche; });
+  renderPea(peaEtat);
+}
+
+// Un appel rend toujours l'etat complet. Rend vrai si le geste a ete accepte.
+// L'un apres l'autre : une lecture partie avant un geste ne peut pas revenir
+// apres lui et remettre l'ancien etat a l'ecran.
+function peaAppel(route, corps, idMessage, bouton) {
+  if (bouton) bouton.disabled = true;
+  // Le cours tape a la main accompagne chaque geste : sans lui, noter un versement
+  // un jour ou Yahoo ne repond pas ferait disparaitre l'ordre.
+  const fait = peaFile.then(function () {
+      return post("/api/pea/" + route, Object.assign({ cours: peaCoursApplique }, corps)); })
+    .then(function (d) { peaDire(idMessage, ""); renderPea(d); return true; })
+    .catch(function (e) { peaDire(idMessage, e.message, true); return false; })
+    .then(function (ok) { if (bouton) bouton.disabled = false; return ok; });
+  peaFile = fait;
+  return fait;
+}
+function peaCharger(forcer) {
+  return peaAppel("etat", { forcer: forcer === true }, peaEtat ? "pea-msg-cours" : "pea-msg");
+}
+function peaMontantTexte(x) { return (x % 1 ? x.toFixed(2) : String(x)).replace(".", ","); }
+
+function renderPea(d) {
+  peaEtat = d;
+  el("pea-depart").hidden = d.demarre;
+  el("pea-suivi").hidden = !d.demarre;
+  if (d.demarre) renderPeaSuivi(d);
+  else poserTexte(el("pea-machine"), "Le suivi restera sur la machine qui sert cette page (" +
+                  d.machine + ") : commence la ou tu l'ouvriras chaque mois.");
+  // Les cours arrivent en tache de fond : on repasse les prendre.
+  clearTimeout(peaTimer);
+  if (!d.cours.en_cours) peaRelances = 0;
+  else if (peaRelances < 25) { peaRelances += 1; peaTimer = setTimeout(peaCharger, 1500); }
+}
+
+function renderPeaSuivi(d) {
+  const m = d.ce_mois, o = d.ordre, c = d.compte, f = d.fonds;
+  poserTexte(el("pea-fonds"), f.nom + " · " + f.mnemonique);
+  poserTexte(el("pea-titre"), d.titre);
+
+  // -- le montant du mois
+  poserTexte(el("pea-montant-nom"), "A verser en " + m.nom);
+  peaRemplir("pea-montant", peaMontantTexte(m.prevu));
+  poserTexte(el("pea-montant-dit"), m.prevu === d.reglages.mensuel
+    ? "C'est ton montant habituel."
+    : m.premier ? "Premier versement. Ensuite, " + peaEuros(d.reglages.mensuel) + " par mois."
+                : "Ce mois-ci seulement. Montant habituel : " + peaEuros(d.reglages.mensuel) + ".");
+
+  // -- etape 1 : verser
+  const verse = m.a_verser === 0;
+  peaPastille(1, verse && m.verse > 0);
+  el("pea-form-versement").hidden = verse;
+  poserTexte(el("pea-etape-1"), !verse
+    ? "Verse " + (m.verse ? "encore " : "") + peaEuros(m.a_verser) + " sur ton PEA"
+    : m.verse ? "Versement fait : " + peaEuros(m.verse) : "Pas de versement en " + m.nom);
+  poserTexte(el("pea-detail-1"), !verse ? "Un virement interne, depuis ton compte BoursoBank."
+    : m.verse ? "Pour en ajouter, augmente le montant du mois." : "");
+
+  // -- etape 2 : acheter
+  const aAcheter = o && o.parts > 0;
+  peaPastille(2, !aAcheter && m.parts > 0);
+  poserTexte(el("pea-etape-2"), !o ? "Achete des parts du fonds"
+    : aAcheter ? "Achete " + peaParts(o.parts) + (m.parts ? " de plus" : "")
+    : m.parts ? "Achat fait : " + peaParts(m.parts)
+    : "Pas d'achat en " + m.nom);
+  poserTexte(el("pea-detail-2"), !o ? "Tape ci-dessous le cours affiche par BoursoBank pour calculer l'ordre."
+    : aAcheter ? (verse ? "Passe cet ordre chez BoursoBank, en seance (de 9 h a 17 h 30)."
+                        : "Une fois l'argent sur le PEA, passe cet ordre chez BoursoBank, en seance (de 9 h a 17 h 30).")
+    : m.parts ? "Il reste " + peaEuros(c.especes) + " d'especes, pour le mois prochain."
+    : o.raison + (o.disponible > 0 ? " L'argent servira le mois prochain." : ""));
+  el("pea-ordre").hidden = !aAcheter;
+  el("pea-form-cours").hidden = !!o && !aAcheter && m.parts > 0;
+  if (aAcheter) {
+    const L = [["Valeur", f.mnemonique + " <span>" + echapper(f.isin) + "</span>"],
+               ["Sens", "Achat"], ["Quantite", String(o.parts)],
+               ["Type d'ordre", "Cours limite a " + peaPrix(o.limite)],
+               ["Validite", "Jour"],
+               ["Cout", peaEuros(o.cout) + " <span>au dernier cours, " + peaEuros(o.cout_max) +
+                        " au plus ; pas de courtage a l'achat</span>"],
+               ["Il restera", peaEuros(o.reste) + " <span>d'especes, pour le mois prochain</span>"]];
+    poser(el("pea-ordre"), L.map(function (l) { return "<dt>" + l[0] + "</dt><dd>" + l[1] + "</dd>"; }).join(""));
+  }
+  const k = d.cours;
+  poserTexte(el("pea-cours"), (k.saisi ? "Calcule avec ton cours : " + peaPrix(k.saisi) + ". " : "") +
+    (k.valeur === null ? (k.en_cours ? "Lecture du cours..." : "Cours introuvable" +
+                          (k.erreur ? " (" + k.erreur + ")" : "") + ".")
+      : "Dernier cours connu : " + peaPrix(k.valeur) + " le " + peaJour(k.date) + "." +
+        (k.vieux ? " Il date : prends plutot celui de BoursoBank." : "")));
+  peaRemplir("pea-parts", aAcheter ? String(o.parts) : "");
+  for (const id of ["pea-versement-date", "pea-achat-date"]) {
+    el(id).max = d.aujourdhui;
+    peaRemplir(id, d.aujourdhui);
+  }
+  // Le formulaire d'achat s'ouvre quand c'est le moment, puis se referme ; entre
+  // les deux, on le laisse comme l'utilisateur l'a mis.
+  const situation = verse && aAcheter ? "a-noter" : "rien";
+  if (situation !== peaSituation) { peaSituation = situation; el("pea-achat").open = situation === "a-noter"; }
+
+  // -- ou on en est
+  const x = d.indice.comparaison;
+  el("pea-compte").hidden = !c.verse;
+  poser(el("pea-tuiles"),
+    tuile("Total des versements", peaEuros(c.verse), fmtPct(c.verse / c.plafond, 1) + " du plafond de " + peaEuros(c.plafond)) +
+    tuile("Valeur du PEA", peaEuros(c.valeur), peaParts(c.parts) + " et " + peaEuros(c.especes) + " d'especes") +
+    tuile(c.gain < 0 ? "Perte" : "Gain", peaEuros(c.gain, true),
+          c.verse && c.gain ? fmtSigned(c.gain / c.verse, 1) + " de tes versements" : "") +
+    tuile("Ecart avec l'indice", x ? peaEuros(x.ecart, true) : "n/a",
+          x ? "les memes versements y vaudraient " + peaEuros(x.reference)
+            : d.indice.disponible ? "des la premiere seance apres ton versement" : "cours de l'indice introuvable"));
+  poserTexte(el("pea-compte-dit"), (c.parts ? "Prix moyen par part, frais compris : " + peaEuros(c.prix_moyen) +
+      ". Total des frais : " + peaEuros(c.frais) + ". " : "") +
+    "Indice : " + f.indice + ", vu a travers le fonds " + d.indice.nom + ", sans frais d'achat ni especes qui dorment.");
+
+  // -- le journal
+  const lignes = d.operations.filter(function (l) { return !l.annule_le; });
+  const annulees = d.operations.length - lignes.length;
+  if (lignes.length) {
+    buildTable(el("pea-journal"), ["Date", "Operation", "Montant", ""],
+      lignes.map(function (l) {
+        return { cells: [peaJour(l.date),
+                         l.operation !== "achat" ? "Versement"
+                           : "Achat de " + peaParts(l.parts) + " a " + peaPrix(l.prix) +
+                             (l.frais ? ", frais " + peaEuros(l.frais) : ""),
+                         peaEuros(l.montant),
+                         '<button type="button" class="pea-lien" data-annuler="' + l.id + '">Annuler</button>'] };
+      }), function (c, i) { return i === 1 ? "texte" : ""; });
+  } else poser(el("pea-journal"), '<div class="msg">Le journal est vide.</div>');
+  poserTexte(el("pea-journal-dit"), "Fichier : " + d.journal + ", sur " + d.machine + "." +
+    (annulees ? " " + annulees + (annulees > 1 ? " lignes annulees y restent." : " ligne annulee y reste.") : ""));
+}
+function peaPastille(n, faite) {
+  const p = el("pea-pastille-" + n);
+  p.className = "pastille " + (faite ? "oui" : "attente");
+  poserTexte(p, faite ? "✓" : String(n));
+}
+
+// -- les gestes
+function peaRegler(bouton) {
+  const corps = { montant: el("pea-montant").value, garder: el("pea-garder").checked };
+  const cle = JSON.stringify(corps);
+  if (cle === peaReglageCle) return peaReglage;   // "change" puis "submit" pour une meme saisie
+  peaReglageCle = cle;
+  peaReglage = peaAppel("montant", corps, "pea-msg-montant", bouton).then(function (ok) {
+    peaReglageCle = null;
+    if (!ok) return false;                    // la saisie fautive reste affichee, a corriger
+    el("pea-garder").checked = false;
+    peaLiberer(["pea-montant"]);
+    peaDire("pea-msg-montant", "Montant pris en compte : l'ordre ci-dessous est a jour.");
+    return true;
+  });
+  return peaReglage;
+}
+function peaFormulaire(id, geste) {
+  el(id).addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    geste(this.querySelector("button[type=submit]"));
+  });
+}
+document.querySelectorAll("#pea input").forEach(function (c) {
+  c.addEventListener("input", function () { c.dataset.touche = "1"; });
+});
+peaFormulaire("pea-form-depart", function (b) {
+  peaAppel("commencer", { depart: el("pea-depart-montant").value, mensuel: el("pea-depart-mensuel").value },
+           "pea-msg-depart", b);
+});
+peaFormulaire("pea-form-montant", peaRegler);
+el("pea-montant").addEventListener("change", function () { peaRegler(); });
+el("pea-garder").addEventListener("change", function () { if (this.checked) peaRegler(); });
+// Un montant tape juste avant ce clic doit etre celui du journal : on attend qu'il
+// soit enregistre, et on s'arrete s'il est refuse. Le serveur verifie encore que
+// le montant affiche est bien celui qu'il va noter.
+peaFormulaire("pea-form-versement", function (b) {
+  const saisi = el("pea-montant").dataset.touche ? peaRegler() : true;
+  Promise.resolve(saisi).then(function (ok) {
+    if (!ok) { peaDire("pea-msg-versement", "Corrige d'abord le montant du mois.", true); return; }
+    if (!peaEtat.ce_mois.a_verser) return;
+    peaAppel("versement", { date: el("pea-versement-date").value, montant: peaEtat.ce_mois.a_verser },
+             "pea-msg-versement", b)
+      .then(function (fait) { if (fait) peaLiberer(["pea-versement-date"]); });
+  });
+});
+peaFormulaire("pea-form-cours", function (b) {
+  const cours = el("pea-cours-saisi").value;
+  peaAppel("etat", { cours: cours }, "pea-msg-cours", b).then(function (ok) { if (ok) peaCoursApplique = cours; });
+});
+el("pea-relire").onclick = function () {
+  el("pea-cours-saisi").value = ""; peaCoursApplique = "";
+  peaCharger(true);
+};
+peaFormulaire("pea-form-achat", function (b) {
+  peaAppel("achat", { date: el("pea-achat-date").value, parts: el("pea-parts").value, prix: el("pea-prix").value,
+                      frais: el("pea-frais").value }, "pea-msg-achat", b)
+    .then(function (ok) {
+      if (!ok) return;
+      el("pea-prix").value = ""; el("pea-frais").value = "0";
+      peaLiberer(["pea-parts", "pea-prix", "pea-frais", "pea-achat-date"]);
+    });
+});
+// Annuler une ligne, en deux temps : le premier clic ne fait que demander.
+el("pea-journal").addEventListener("click", function (ev) {
+  const b = ev.target.closest("[data-annuler]");
+  if (!b) return;
+  if (!b.dataset.sur) {
+    b.dataset.sur = "1"; b.textContent = "Confirmer ?"; b.style.color = "var(--critical)";
+    setTimeout(function () {
+      if (b.isConnected) { delete b.dataset.sur; b.textContent = "Annuler"; b.style.color = ""; }
+    }, 4000);
+    return;
+  }
+  peaAppel("annuler", { id: Number(b.dataset.annuler) }, "pea-msg-journal", b);
+});
+el("pea-copie").onclick = function () {
+  if (!peaEtat || !peaEtat.csv) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([peaEtat.csv], { type: "text/csv" }));
+  a.download = "journal_pea_" + peaEtat.aujourdhui + ".csv";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+};
+// De retour sur l'onglet, parfois le lendemain : la date et le cours ont change.
+document.addEventListener("visibilitychange", function () {
+  if (!document.hidden && document.body.dataset.vue === "pea") peaCharger();
+});
+
+// -- bascule entre les trois vues ------------------------------------------
 function setVue(v) {
   document.body.dataset.vue = v;
   el("vue-analyse").setAttribute("aria-pressed", v === "analyse");
   el("vue-ops").setAttribute("aria-pressed", v === "ops");
+  el("vue-pea").setAttribute("aria-pressed", v === "pea");
   try { localStorage.setItem("quantbot.vue", v); } catch (e) {}
   if (v === "ops") {
     const b = el("vue-ops-pastille");
@@ -3380,9 +3678,11 @@ function setVue(v) {
   }
   if (v === "analyse" && current) paint(current);
   if (v === "ops") repeindreOps();
+  if (v === "pea") peaCharger();
 }
 el("vue-analyse").onclick = function () { setVue("analyse"); };
 el("vue-ops").onclick = function () { setVue("ops"); };
+el("vue-pea").onclick = function () { setVue("pea"); };
 if (MODE === "static") {
   el("nav-vue").hidden = true;             // sans serveur, aucune operation possible
   document.body.dataset.vue = "analyse";
@@ -3465,8 +3765,9 @@ PAGE = """<!doctype html>
   <span class="niveau" id="nav-vue">
     <button id="vue-analyse" aria-pressed="true">Analyse</button>
     <button id="vue-ops" aria-pressed="false">Operations<span id="vue-ops-pastille" hidden></span></button>
+    <button id="vue-pea" aria-pressed="false">PEA</button>
   </span>
-  <span class="niveau">
+  <span class="niveau" id="nav-niveau">
     <button id="niv-simple" aria-pressed="true">Simple</button>
     <button id="niv-complet" aria-pressed="false">Complet</button>
   </span>
@@ -3862,6 +4163,129 @@ PAGE = """<!doctype html>
       </div>
       <div id="ops-fetch-etat" class="progression"></div>
     </section>
+  </main>
+
+  <main id="pea">
+    <div id="pea-msg" class="msg" role="status">Lecture du suivi...</div>
+
+    <section class="card resume" id="pea-depart" hidden>
+      <h3>Copilote PEA</h3>
+      <div class="titre">Un fonds, un achat par mois, jamais de vente.</div>
+      <p class="regarder">Chaque mois, cette page te dit combien verser et combien de parts
+        acheter. Tu passes l'ordre toi-meme chez BoursoBank, puis tu notes ici ce qui a ete
+        execute. Rien ne part a la banque.</p>
+      <form class="pea-ligne" id="pea-form-depart">
+        <label class="pea-champ">Premier versement
+          <span class="boite"><input type="text" inputmode="decimal" autocomplete="off"
+            id="pea-depart-montant" required> €</span></label>
+        <label class="pea-champ">Puis chaque mois
+          <span class="boite"><input type="text" inputmode="decimal" autocomplete="off"
+            id="pea-depart-mensuel" required> €</span></label>
+        <button type="submit" class="primary">Commencer</button>
+      </form>
+      <div id="pea-msg-depart" class="msg" role="status"></div>
+      <p class="pea-note">Les deux montants se changent ensuite, mois par mois.
+        <span id="pea-machine"></span></p>
+    </section>
+
+    <div id="pea-suivi" hidden>
+      <section class="card resume">
+        <h3 id="pea-fonds"></h3>
+        <div class="titre" id="pea-titre"></div>
+
+        <form class="pea-ligne" id="pea-form-montant">
+          <label class="pea-nom" for="pea-montant" id="pea-montant-nom">A verser ce mois-ci</label>
+          <span class="boite"><input type="text" inputmode="decimal" autocomplete="off"
+            id="pea-montant" required> €</span>
+          <button type="submit">Enregistrer</button>
+          <label class="switch" style="padding-bottom:7px"><input type="checkbox" id="pea-garder">
+            garder ce montant les mois suivants</label>
+        </form>
+        <p class="pea-note" id="pea-montant-dit"></p>
+        <div id="pea-msg-montant" class="msg" role="status"></div>
+
+        <div class="qr">
+          <span class="pastille attente" id="pea-pastille-1">1</span>
+          <div>
+            <div class="q" id="pea-etape-1"></div>
+            <div class="r" id="pea-detail-1"></div>
+            <form class="pea-ligne" id="pea-form-versement">
+              <label class="pea-champ">Date du versement
+                <input type="date" id="pea-versement-date" required></label>
+              <button type="submit" class="primary">Versement fait</button>
+            </form>
+            <div id="pea-msg-versement" class="msg" role="status"></div>
+          </div>
+        </div>
+
+        <div class="qr">
+          <span class="pastille attente" id="pea-pastille-2">2</span>
+          <div>
+            <div class="q" id="pea-etape-2"></div>
+            <div class="r" id="pea-detail-2"></div>
+            <dl class="pea-ordre" id="pea-ordre" hidden></dl>
+            <p class="pea-note"><span id="pea-cours"></span>
+              <button type="button" class="pea-lien" id="pea-relire">Relire le cours</button></p>
+            <form class="pea-ligne" id="pea-form-cours">
+              <label class="pea-nom" for="pea-cours-saisi">Cours vu chez BoursoBank, si different</label>
+              <span class="boite"><input type="text" inputmode="decimal" autocomplete="off"
+                id="pea-cours-saisi"> €</span>
+              <button type="submit">Recalculer</button>
+            </form>
+            <div id="pea-msg-cours" class="msg" role="status"></div>
+            <details class="plus" id="pea-achat">
+              <summary>Noter l'achat, une fois l'ordre execute</summary>
+              <form class="pea-ligne" id="pea-form-achat">
+                <label class="pea-champ">Parts
+                  <input type="text" inputmode="numeric" autocomplete="off" id="pea-parts"
+                    style="width:5em" required></label>
+                <label class="pea-champ">Prix par part
+                  <span class="boite"><input type="text" inputmode="decimal" autocomplete="off"
+                    id="pea-prix" required> €</span></label>
+                <label class="pea-champ">Frais
+                  <span class="boite"><input type="text" inputmode="decimal" autocomplete="off"
+                    id="pea-frais" value="0" style="width:5em"> €</span></label>
+                <label class="pea-champ">Date de l'achat
+                  <input type="date" id="pea-achat-date" required></label>
+                <button type="submit" class="primary">Achat fait</button>
+              </form>
+              <div id="pea-msg-achat" class="msg" role="status"></div>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="pea-compte" hidden>
+        <h3>Ou tu en es</h3>
+        <div class="tiles" id="pea-tuiles" style="margin-top:12px"></div>
+        <p class="pea-note" id="pea-compte-dit"></p>
+      </section>
+
+      <section class="card">
+        <div class="head">
+          <div>
+            <h3>Journal</h3>
+            <p class="regarder">Tes versements et tes achats, du plus recent au plus ancien.</p>
+          </div>
+          <span class="spacer"></span>
+          <button type="button" id="pea-copie">Copie du journal (CSV)</button>
+        </div>
+        <div id="pea-msg-journal" class="msg" role="status"></div>
+        <div id="pea-journal"></div>
+        <p class="pea-note" id="pea-journal-dit"></p>
+      </section>
+
+      <section class="card">
+        <h3>Ce que le copilote ne fait pas</h3>
+        <p class="pea-note"><b>Il ne passe aucun ordre</b> et ne se connecte pas a BoursoBank.</p>
+        <p class="pea-note"><b>Il ne vend jamais et n'attend pas le bon moment.</b> Le filtre a 200
+          jours, qui devait dire quand sortir, n'a eu que 4 criteres sur 5 a son test du 27/12/2026.
+          Il en fallait 5.</p>
+        <p class="pea-note"><b>Il ne dit pas si ce placement te convient</b>, ni combien y mettre. Les
+          actions europeennes ont perdu 59&nbsp;% entre 2007 et 2009. Un retrait avant les 5 ans du plan le
+          ferme, sauf exceptions. Ce n'est pas un conseil en investissement.</p>
+      </section>
+    </div>
   </main>
 </div>
 

@@ -1,0 +1,30 @@
+# ---------------------------------------------------------------------------
+# Le copilote PEA : un fonds, un achat par mois, jamais de vente.
+#
+# Pas de filtre : docs/protocole_filtre_200_jours.md, 4 criteres sur 5 le
+# 27 decembre 2026, il en fallait 5.
+#
+# AUCUN MONTANT PERSONNEL ICI : ce depot est public. Ce que tu verses se regle
+# dans l'onglet PEA du tableau de bord et reste dans data/pea/, hors du depot.
+# ---------------------------------------------------------------------------
+fonds:
+  nom: "Amundi PEA MSCI Europe"
+  isin: FR0013412038
+  mnemonique: PCEU
+  yahoo: PCEU.PA          # Euronext Paris, en euros
+  indice: MSCI Europe
+
+# L'indice, vu a travers un autre fonds qui le suit de pres : iShares Core MSCI
+# Europe (IE00B4K48X80), 0,12 % de frais par an, dividendes reinvestis, en euros.
+# Le meme fonds sur trois places : la premiere qui repond sert. Amsterdam
+# d'abord, qui ferme a la meme heure que Paris.
+indice:
+  nom: "iShares Core MSCI Europe"
+  yahoo: [IMAE.AS, EUNK.DE, SMEA.MI]
+
+ordre:
+  minimum: 100            # euros. BoursoBank refuse un achat d'ETF plus petit (octobre 2026)
+  marge_limite: 0.01      # cours limite de l'ordre : dernier cours connu + 1 %
+
+versements:
+  plafond: 150000         # euros verses sur un PEA, gains non comptes

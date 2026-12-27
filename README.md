@@ -80,7 +80,7 @@ les titres de l'univers, équipondérés, sans aucune sélection ni filtre. Comm
 elle subit exactement le même biais du survivant que la stratégie, l'écart
 entre les deux est la seule mesure non biaisée de ce que la sélection apporte.
 
-### Deux vues : Analyse et Opérations
+### Trois vues : Analyse, Opérations et PEA
 
 Le sélecteur en haut de page passe de l'**Analyse** — backtests, mesure
 d'edge, tout ce qui précède — aux **Opérations**, qui remplacent la ligne de
@@ -109,6 +109,32 @@ Le contrôle *« valorisation cohérente »* mérite un mot : le courtier valori
 tes positions au marché, le plan les valorise au dernier cours en cache — c'est
 ce que modélise le backtest. Un écart de plus de 2 % entre les deux signale un
 cache périmé, et donc un dimensionnement d'ordres faussé.
+
+### Le copilote PEA
+
+Troisième onglet, sans lien avec le compte de simulation : un fonds indiciel
+européen (Amundi PEA MSCI Europe), un achat par mois, jamais de vente. Pas de
+filtre : il n'a eu que 4 critères sur 5 à son test, il en fallait 5
+(`docs/protocole_filtre_200_jours.md`).
+
+Chaque mois, l'onglet dit combien verser et quel ordre passer : nombre de parts
+entières, cours limite, coût, espèces restantes. **Le montant du mois se règle
+dans la page**, pour ce mois seulement ou pour les suivants, et l'ordre se
+recalcule. Ce qui reste d'un mois sert au suivant. Une fois le versement fait et
+l'ordre exécuté, on les note : l'onglet suit le total versé (plafond du PEA), la
+valeur, les frais et l'écart avec l'indice.
+
+- **Il ne parle jamais à la banque** : aucun identifiant, aucun ordre envoyé,
+  l'ordre se passe à la main. C'est pourquoi cet onglet reste modifiable depuis
+  Internet, contrairement aux Opérations.
+- **Aucun montant n'est dans le dépôt**, qui est public. Tout est dans
+  `data/pea/`, sur la machine qui sert la page : il faut donc commencer le suivi
+  là où on l'ouvrira chaque mois. Le bouton « Copie du journal (CSV) » donne une
+  sauvegarde ; pour la remettre, la copier dans `data/pea/journal.csv`.
+- Les cours viennent de Yahoo. S'il ne répond pas, on tape celui que la banque
+  affiche.
+- Le fonds, le minimum par ordre et la marge du cours limite sont dans
+  `config/pea.yaml`.
 
 ### Deux niveaux de lecture
 
@@ -656,6 +682,7 @@ Aucun n'a levé d'exception ; tous ont été trouvés en revue.
 
 ```
 config/us.yaml, fr.yaml     tous les réglages, aucun paramètre en dur
+config/pea.yaml             le copilote PEA : fonds, minimum par ordre, cours limite
 src/quantbot/
   config.py       config accessible par chemin pointé ("factors.momentum.lookback")
   universe.py     listes de tickers + avertissement biais du survivant
@@ -680,6 +707,8 @@ src/quantbot/
   executions.py   qualite d'execution : trois references, une seule conclut
   defi.py         limites de perte au format prop firm. CONSTATE, n'agit pas :
                   la liquidation est dans operations.appliquer_defi()
+  pea.py          copilote PEA : ordre du mois, journal des versements et des
+                  achats, écart avec l'indice. Ne parle jamais à la banque.
   volatilite.py   pilotage de l'exposition a volatilite cible (inactif par defaut)
   diversification.py  contrainte de correlation a la selection (inactive par defaut)
   pointintime.py  univers point-in-time, pour mesurer le biais du survivant
