@@ -211,11 +211,11 @@ n'est pas compté : garder le fonds le paie aussi.
 
 | # | critère | mesure | seuil | résultat |
 |---|---|---|---|---|
-| 1 | l'effet existe | rendement du mois au-delà du taux monétaire, divisé par la volatilité estimée, régressé sur le signal (1 au-dessus de la moyenne, 0 en dessous) ; Newey-West, 3 retards | pente > 0, t > 2,5 | |
-| 2 | partout, pas sur un seul marché | la même pente, pays par pays | positive dans tous les pays retenus sauf deux au plus | |
-| 3 | mieux que garder moins de fonds | rendements mensuels du filtre au-delà du taux monétaire, régressés sur ceux du fonds, avant coûts ; Newey-West, 3 retards | alpha > 0, t > 2,5 | |
-| 4 | test du hasard | 1 000 calendriers où les mêmes périodes, dedans et dehors, sont remises dans un ordre tiré au hasard, avec les mêmes coûts ; perte maximale, sur la courbe quotidienne | p < 0,005 | |
-| 5 | net, dans un PEA chez BoursoBank | rendements mensuels du filtre, coûts payés et liquidités à 0 %, régressés sur ceux du fonds ; Newey-West, 3 retards | alpha > 0, t > 2,5 sur juillet 1991-novembre 2026, **et** alpha > 0 sur janvier 2008-novembre 2026 | |
+| 1 | l'effet existe | rendement du mois au-delà du taux monétaire, divisé par la volatilité estimée, régressé sur le signal (1 au-dessus de la moyenne, 0 en dessous) ; Newey-West, 3 retards | pente > 0, t > 2,5 | pente 0,233, t = 2,33 : non |
+| 2 | partout, pas sur un seul marché | la même pente, pays par pays | positive dans tous les pays retenus sauf deux au plus | 8 sur 8 : **oui** |
+| 3 | mieux que garder moins de fonds | rendements mensuels du filtre au-delà du taux monétaire, régressés sur ceux du fonds, avant coûts ; Newey-West, 3 retards | alpha > 0, t > 2,5 | alpha 0,325 % par mois, t = 2,81 (bêta 0,46) : **oui** |
+| 4 | test du hasard | 1 000 calendriers où les mêmes périodes, dedans et dehors, sont remises dans un ordre tiré au hasard, avec les mêmes coûts ; perte maximale, sur la courbe quotidienne | p < 0,005 | perte maximale 29,3 %, contre 58,0 % pour le hasard médian ; 0 tirages sur 1000 au moins aussi bons ; p = 0,0010 : **oui** |
+| 5 | net, dans un PEA chez BoursoBank | rendements mensuels du filtre, coûts payés et liquidités à 0 %, régressés sur ceux du fonds ; Newey-West, 3 retards | alpha > 0, t > 2,5 sur juillet 1991-novembre 2026, **et** alpha > 0 sur janvier 2008-novembre 2026 | alpha 0,336 % par mois, t = 2,80 ; depuis 2008 : 0,226 % par mois : **oui** |
 
 Volatilité estimée : moyenne exponentielle des carrés des rendements quotidiens,
 centre de gravité 60 séances, connue au moment de la décision. Critère 4 :
@@ -223,6 +223,56 @@ p = (1 + nombre de tirages dont la perte maximale est au plus égale à celle du
 filtre) ÷ 1 001 ; graine du hasard `20261227`. Les protocoles précédents fixaient
 son seuil à 0,01. Il est ici de 0,005 : sur mille marchés fabriqués au hasard, ce
 critère se trompe dans 1,8 % des cas à 0,01, et dans 1,1 % à 0,005.
+
+### Résultat du 27 décembre 2026 : 4 sur 5
+
+Test lancé une seule fois, le 27 décembre 2026 à 13:40 UTC, sur le commit
+`4b31471`. Sortie brute : `docs/filtre_sortie_brute.txt`. Décision prévue
+d'avance : **le copilote PEA garde le fonds, sans filtre, et l'idée n'est pas
+retouchée.**
+
+- **Critère 1, raté de peu.** Les mois passés au-dessus de la moyenne sont
+  meilleurs que les autres, mais t = 2,33 reste sous le seuil de 2,5.
+- **Critère 2, réussi.** La pente est positive dans les 8 pays. Elle ne se
+  distingue nettement du hasard qu'en Italie (t = 2,94), et ces marchés baissent
+  ensemble : ce ne sont pas huit preuves indépendantes.
+- **Critère 3, réussi.** Alpha de 0,325 % par mois contre le fonds, t = 2,81.
+- **Critère 4, réussi.** Perte maximale de 29,3 %, contre 58,0 % pour le hasard
+  médian. Aucun des 1 000 calendriers tirés au hasard ne fait aussi bien.
+- **Critère 5, réussi.** Alpha net de 0,336 % par mois, t = 2,80. Depuis 2008 il
+  reste positif, comme le critère le demandait (0,226 % par mois), mais il ne se
+  distingue plus du hasard (t = 1,44).
+
+Les critères 1, 2, 3 et 5, les pertes maximales et les rendements ont été
+recalculés avec un second programme, écrit sans reprendre le premier : mêmes
+chiffres, mois par mois.
+
+**Le prix de l'assurance**, dans un PEA, frais compris, pour 10 000 € placés au
+début de chaque période :
+
+| période | fonds gardé | filtre | perte maximale, fonds gardé puis filtre |
+|---|---|---|---|
+| juillet 1991 à 1999 | 43 049 € | 32 401 € | 33 %, 23 % |
+| 2000 à 2009 | 8 744 € | 21 589 € | 59 %, 19 % |
+| 2010 à novembre 2026 | 39 201 € | 20 618 € | 36 %, 29 % |
+| les 35 ans | 147 565 € | 144 220 € | 59 %, 29 % |
+
+**D'où vient ce résultat.** Lecture faite après le test, qui ne compte pas. Le
+filtre est sorti 22 fois, et trois sorties ont fait tout le gain : décembre 2000
+à mars 2002, juin 2002 à juin 2003, décembre 2007 à mai 2009. À elles trois,
+elles multiplient par 2,5 la valeur du filtre rapportée à celle du fonds ; les 19
+autres la multiplient par 0,39. Depuis 2010, une seule sortie sur 13 a rapporté
+quelque chose (1 %). Le filtre est une assurance contre les krachs longs : il n'y
+en a pas eu depuis 2009, et la prime a coûté 4 points de rendement par an.
+
+**Est-ce du hasard ?** Sur les marchés fabriqués sans effet, un score de 4 ou
+plus sort dans moins de 1 % des cas. Le hasard seul est donc peu probable. Mais
+ce calcul ignore que le terrain a été choisi en connaissant ses deux longs
+krachs. La conclusion reste « pas démontré ».
+
+**Et détenir moins de fonds ?** Le mélange constant à 72 % a fait moins bien que
+le filtre sur les 35 ans (5,9 % par an, 47 % de perte maximale), et mieux depuis
+2010 (6,2 % par an contre 4,4 %).
 
 ### Pourquoi ces critères
 
@@ -279,9 +329,9 @@ pas un conseil en investissement.
 |---|---|---|
 | 0 | écrire le code et ses tests sur données fabriquées : modifier l'avenir ne change aucune décision passée ; sans effet, les critères se trompent au taux annoncé ; un effet fort est détecté | 27 décembre 2026 |
 | 1 | données : télécharger une fois, contrôler, consigner le tableau et les empreintes | avant le commit, date sous le tableau |
-| 2 | relire, valider, committer et pousser ce protocole | |
-| 3 | lancer le test **une seule fois**, remplir la colonne « résultat », committer la sortie brute | |
-| 4 | appliquer la décision | |
+| 2 | relire, valider, committer et pousser ce protocole | 27 décembre 2026 (`22a30bd`) |
+| 3 | lancer le test **une seule fois**, remplir la colonne « résultat », committer la sortie brute | 27/12/2026, score 4 sur 5 |
+| 4 | appliquer la décision | 27 décembre 2026 : le copilote garde le fonds, sans filtre |
 
 ## Sources
 
