@@ -87,5 +87,19 @@ def test_les_courbes_de_l_indice_sont_visibles_avant_de_commencer():
     assert suivi.count("<div") == suivi.count("</div>")
     for periode in ("1", "5", "10", "tout"):
         assert 'data-periode="%s"' % periode in page
-    for ident in ("cv-indice", "tip-indice", "legend-indice", "tv-indice", "pea-durees"):
+    for ident in ("cv-indice", "tip-indice", "legend-indice", "tv-indice", "pea-durees", "pea-bilans",
+                  "pea-monde-dit"):
         assert 'id="%s"' % ident in page
+
+
+def test_le_choix_du_fonds_reste_a_l_utilisateur():
+    """La page compare deux fonds, elle n'en propose aucun : rien n'est coche d'avance, et
+    tant que rien n'est choisi, rien ne part."""
+    page = _page()
+    assert 'id="pea-choix-depart"' in page and 'id="pea-choix"' in page
+    bloc = page[page.index("function peaOptions"):page.index("function peaFiche")]
+    assert "i.required = true" in bloc and "i.checked = f.cle === garde" in bloc
+    # La couleur suit le marche, jamais son rang : l'Europe reste bleue meme seule a l'ecran.
+    assert 'europe: "--series-1", sans_risque: "--series-2", monde: "--series-3"' in page
+    # Le nom du fonds accompagne toujours un nombre de parts, sinon on melange les deux.
+    assert "peaPartsFonds(c.lignes)" in page and "peaPartsFonds([l])" in page

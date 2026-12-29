@@ -112,10 +112,13 @@ cache périmé, et donc un dimensionnement d'ordres faussé.
 
 ### Le copilote PEA
 
-Troisième onglet, sans lien avec le compte de simulation : un fonds indiciel
-européen (Amundi PEA MSCI Europe), un achat par mois, jamais de vente. Pas de
-filtre : il n'a eu que 4 critères sur 5 à son test, il en fallait 5
-(`docs/protocole_filtre_200_jours.md`).
+Troisième onglet, sans lien avec le compte de simulation : un fonds indiciel, un
+achat par mois, jamais de vente. Pas de filtre : il n'a eu que 4 critères sur 5 à
+son test, il en fallait 5 (`docs/protocole_filtre_200_jours.md`).
+
+Deux fonds au choix : **Europe** (Amundi PEA MSCI Europe, PCEU) ou **Monde**
+(Amundi PEA Monde, MSCI World, DCAM). On en change quand on veut : cela vaut pour
+les prochains achats, les parts déjà achetées restent.
 
 Chaque mois, l'onglet dit combien verser et quel ordre passer : nombre de parts
 entières, cours limite, coût, espèces restantes. **Le montant du mois se règle
@@ -125,10 +128,20 @@ l'ordre exécuté, on les note : l'onglet suit le total versé (plafond du PEA),
 valeur, les frais et l'écart avec l'indice.
 
 Pour juger à la louche si le placement en vaut la peine, l'onglet montre aussi
-l'indice depuis juillet 1991, krachs de 2000 et 2008 compris, à côté d'un
+les deux marchés depuis juillet 1991, krachs de 2000 et 2008 compris, à côté d'un
 placement sans risque. Un tableau dit ce que les montants réglés seraient devenus
-sur 1, 5, 10 et 15 ans, pour tous les mois de départ possibles. Ces chiffres
-viennent des données du test du filtre (`docs/filtre_sortie_brute.txt`).
+sur 1, 5, 10 et 15 ans, pour tous les mois de départ possibles.
+
+L'Europe vient des données du test du filtre (`docs/filtre_sortie_brute.txt`). Le
+monde d'avant 2009 vient de la bibliothèque de Kenneth French, dont les conditions
+interdisent de redistribuer les données : **rien n'en est dans le dépôt**. Chaque
+machine les télécharge elle-même la première fois, les contrôle contre un vrai
+fonds, et garde le résultat dans `data/pea/`. Pour le faire à la main et lire le
+contrôle :
+
+```bash
+python scripts/historique_monde.py
+```
 
 - **Il ne parle jamais à la banque** : aucun identifiant, aucun ordre envoyé,
   l'ordre se passe à la main. C'est pourquoi cet onglet reste modifiable depuis
@@ -139,7 +152,7 @@ viennent des données du test du filtre (`docs/filtre_sortie_brute.txt`).
   sauvegarde ; pour la remettre, la copier dans `data/pea/journal.csv`.
 - Les cours viennent de Yahoo. S'il ne répond pas, on tape celui que la banque
   affiche.
-- Le fonds, le minimum par ordre et la marge du cours limite sont dans
+- Les fonds, le minimum par ordre et la marge du cours limite sont dans
   `config/pea.yaml`.
 
 ### Deux niveaux de lecture
@@ -689,6 +702,7 @@ Aucun n'a levé d'exception ; tous ont été trouvés en revue.
 ```
 config/us.yaml, fr.yaml     tous les réglages, aucun paramètre en dur
 config/pea.yaml             le copilote PEA : fonds, minimum par ordre, cours limite
+config/pea_change.csv       dollars par euro, mois par mois (Réserve fédérale)
 src/quantbot/
   config.py       config accessible par chemin pointé ("factors.momentum.lookback")
   universe.py     listes de tickers + avertissement biais du survivant
@@ -715,7 +729,8 @@ src/quantbot/
                   la liquidation est dans operations.appliquer_defi()
   pea.py          copilote PEA : ordre du mois, journal des versements et des
                   achats, écart avec l'indice. Ne parle jamais à la banque.
-  pea_indice.py   l'indice depuis 1991 : courbes, chutes, versements mensuels
+  pea_indice.py   Europe et monde depuis 1991 : courbes, chutes, versements mensuels
+  pea_monde.py    l'historique mondial : téléchargé, contrôlé, jamais dans le dépôt
   volatilite.py   pilotage de l'exposition a volatilite cible (inactif par defaut)
   diversification.py  contrainte de correlation a la selection (inactive par defaut)
   pointintime.py  univers point-in-time, pour mesurer le biais du survivant

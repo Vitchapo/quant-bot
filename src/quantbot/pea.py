@@ -9,12 +9,16 @@ Ce module y repond et tient le journal de ce qui a VRAIMENT ete fait. Il ne
 parle jamais a la banque : aucun identifiant, aucun ordre envoye. L'ordre se
 passe a la main, puis se note ici.
 
-Les courbes de l'indice sur 35 ans sont dans pea_indice.py.
+Deux fonds au choix, Europe ou Monde (config/pea.yaml). On en suit un a la fois :
+changer de fonds change les prochains achats, jamais les parts deja achetees. Les
+courbes des deux marches sur 35 ans sont dans pea_indice.py et pea_monde.py.
 
-Trois fichiers dans data/pea/, hors du depot parce que le depot est public :
-  reglages.json   montant de depart, montant habituel, montants changes pour un mois
+Quatre fichiers dans data/pea/, hors du depot parce que le depot est public :
+  reglages.json   fonds suivi, montant de depart, montant habituel, montants
+                  changes pour un mois
   journal.csv     versements et achats notes ; une ligne annulee y reste, datee
-  cours.json      derniers cours du fonds et de l'indice (un simple cache)
+  cours.json      derniers cours des fonds et des indices (un simple cache)
+  monde.json      l'historique du marche mondial (un simple cache aussi)
 
 Ce qui compte pour le calcul de l'ordre :
   * le montant du mois se compte en entier : ce qui est deja verse ce mois-ci en
@@ -41,7 +45,10 @@ from .config import Config
 CONFIG = Path("config/pea.yaml")
 DOSSIER = Path("data/pea")
 VERSEMENT, ACHAT = "versement", "achat"
-CHAMPS = ("id", "date", "operation", "montant", "parts", "prix", "frais", "saisi_le", "annule_le")
+CHAMPS = ("id", "date", "operation", "fonds", "montant", "parts", "prix", "frais", "saisi_le", "annule_le")
+#: Les journaux d'avant le choix du fonds n'ont pas cette colonne : tout y etait en Europe.
+ANCIENS_CHAMPS = tuple(c for c in CHAMPS if c != "fonds")
+EUROPE, MONDE = "europe", "monde"
 MOIS_LONGS = ("janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout",
               "septembre", "octobre", "novembre", "decembre")
 NB = "\u00a0"                       # espace insecable
@@ -157,7 +164,7 @@ def lire_journal(chemin: Path) -> list:
     try:
         with open(chemin, newline="", encoding="utf-8-sig") as fh:
             lecteur = csv.DictReader(fh)
-            if tuple(lecteur.fieldnames or ()) != CHAMPS:
+            if tuple(lecteur.fieldnames or ()) not in (CHAMPS, ANCIENS_CHAMPS):
                 raise ValueError("colonnes inattendues")
             ops = []
             for l in lecteur:
@@ -167,11 +174,11 @@ def lire_journal(chemin: Path) -> list:
                     raise ValueError("operation inconnue : %r" % l["operation"])
                 date.fromisoformat(l["date"])
                 o = {"id": int(l["id"]), "date": l["date"], "operation": l["operation"],
-                     "montant": float(l["montant"]), "parts": int(l["parts"] or 0),
+                     "fonds": l.get("fonds", EUROPE), "montant": float(l["montant"]), "parts": int(l["parts"] or 0),
                      "prix": float(l["prix"] or 0.0), "frais": float(l["frais"] or 0.0),
                      "saisi_le": l["saisi_le"], "annule_le": l["annule_le"] or ""}
                 achat = o["operation"] == ACHAT
-                if not (0 < o["montant"] < math.inf and 0 <= o["prix"] < math.inf
+                if not (o["fonds"] and 0 < o["montant"] < math.inf and 0 <= o["prix"] < math.inf
                         and 0 <= o["frais"] < math.inf and (not achat or (o["parts"] >= 1 and o["prix"] > 0))):
                     raise ValueError("ligne %s incoherente" % l["id"])
                 ops.append(o)
@@ -188,7 +195,7 @@ def texte_journal(ops: list) -> str:
     w.writerow(CHAMPS)
     for o in ops:
         achat = o["operation"] == ACHAT
-        w.writerow([o["id"], o["date"], o["operation"], "%.2f" % o["montant"],
+        w.writerow([o["id"], o["date"], o["operation"], o["fonds"], "%.2f" % o["montant"],
                     o["parts"] if achat else "", ("%.4f" % o["prix"]) if achat else "",
                     ("%.2f" % o["frais"]) if achat else "", o["saisi_le"], o["annule_le"]])
     return sortie.getvalue()
@@ -201,7 +208,8 @@ def actives(ops: list) -> list:
 
 
 def solde(ops: list, jusqua: str = "9999-12-31") -> dict:
-    s = {"verse": 0.0, "achats": 0.0, "frais": 0.0, "parts": 0}
+    """Les totaux ; `parts` et `cout` sont tenus fonds par fonds."""
+    s = {"verse": 0.0, "achats": 0.0, "frais": 0.0, "parts": {}, "cout": {}}
     for o in actives(ops):
         if o["date"] > jusqua:
             continue
@@ -210,7 +218,8 @@ def solde(ops: list, jusqua: str = "9999-12-31") -> dict:
         else:
             s["achats"] += o["montant"]
             s["frais"] += o["frais"]
-            s["parts"] += o["parts"]
+            s["parts"][o["fonds"]] = s["parts"].get(o["fonds"], 0) + o["parts"]
+            s["cout"][o["fonds"]] = s["cout"].get(o["fonds"], 0.0) + o["montant"]
     s["especes"] = round(s["verse"] - s["achats"], 2)
     s["verse"], s["achats"], s["frais"] = (round(s[c], 2) for c in ("verse", "achats", "frais"))
     return s
@@ -294,29 +303,37 @@ def cloture(jours: dict, jour: str):
     return jours[max(connus)] if connus else None
 
 
-def contre_indice(ops: list, fonds: dict, indice: dict):
+def contre_indice(ops: list, fonds: dict, indices: dict):
     """Le PEA contre les MEMES versements places en entier dans l'indice, sans frais.
 
-    A la derniere date ou les deux ont un cours : comparer le fonds de ce soir a
+    `fonds` et `indices` : {cle du fonds: {date: cours}}. Chaque versement va dans
+    l'indice du fonds suivi ce jour-la : apres un changement de fonds, l'ecart
+    mesure toujours l'execution, pas le choix du marche.
+
+    A la derniere date ou tous ont un cours : comparer le fonds de ce soir a
     l'indice d'hier ferait passer une journee de bourse pour un ecart. Un
     versement fait un jour sans bourse part du premier cours qui suit.
     """
-    if not fonds or not indice:
+    faites = actives(ops)
+    utiles = ([fonds.get(c) for c in {o["fonds"] for o in faites if o["operation"] == ACHAT}]
+              + [indices.get(c) for c in {o["fonds"] for o in faites if o["operation"] == VERSEMENT}])
+    if not utiles or not all(utiles):
         return None
-    fin = min(max(fonds), max(indice))
-    versements = [o for o in actives(ops) if o["operation"] == VERSEMENT and o["date"] <= fin]
+    fin = min(max(jours) for jours in utiles)
+    versements = [o for o in faites if o["operation"] == VERSEMENT and o["date"] <= fin]
     if not versements:
         return None
-    arrivee, reference = cloture(indice, fin), 0.0
+    reference = 0.0
     for o in versements:
+        indice = indices[o["fonds"]]
         suivants = [j for j in indice if o["date"] <= j <= fin]
         if not suivants or min(indice) > o["date"]:
             return None                             # historique trop court pour ce versement
-        reference += o["montant"] * arrivee / indice[min(suivants)]
+        reference += o["montant"] * cloture(indice, fin) / indice[min(suivants)]
     s = solde(ops, fin)
-    if s["parts"] and cloture(fonds, fin) is None:
+    if any(cloture(fonds[c], fin) is None for c in s["parts"]):
         return None
-    valeur = s["especes"] + s["parts"] * (cloture(fonds, fin) or 0.0)
+    valeur = s["especes"] + sum(n * cloture(fonds[c], fin) for c, n in s["parts"].items())
     return {"date": fin, "valeur": round(valeur, 2), "reference": round(reference, 2),
             "ecart": round(valeur - reference, 2), "ecart_pct": valeur / reference - 1.0}
 
@@ -378,6 +395,9 @@ def telecharger(symbole: str, depuis: str) -> dict:
         raise premiere
 
 
+MUET = "Yahoo ne repond pas"
+
+
 def _panne(exc: Exception) -> str:
     """Une panne de reseau en trois mots : la page n'a que faire d'une adresse de 200 caracteres."""
     code = getattr(getattr(exc, "response", None), "status_code", None)
@@ -385,44 +405,50 @@ def _panne(exc: Exception) -> str:
         return "Yahoo refuse (erreur %d)" % code
     if type(exc).__name__ in ("ConnectionError", "ProxyError", "SSLError", "Timeout",
                               "ConnectTimeout", "ReadTimeout"):
-        return "Yahoo ne repond pas"
+        return MUET
     return (str(exc) or type(exc).__name__)[:80]
 
 
 class Cours:
-    """Les cours du fonds et de l'indice : lus dans le cache, rafraichis en tache de fond.
+    """Les cours des fonds et des indices : lus dans le cache, rafraichis en tache de fond.
 
-    `lire()` n'attend jamais le reseau. Un echec garde les anciens cours et
-    laisse son message ; la page sait s'en passer, on y tape le cours a la main.
+    `groupes` : {cle: [symboles]}, un groupe par serie voulue ; dans un groupe, le
+    premier symbole qui repond sert. `lire()` n'attend jamais le reseau. Un echec
+    garde les anciens cours et laisse son message ; la page sait s'en passer, on y
+    tape le cours a la main.
     """
 
-    def __init__(self, fonds: str, indices, chemin, telecharger=telecharger,
-                 horloge=time.time, fond=True):
-        self.fonds, self.indices = fonds, list(indices)
+    def __init__(self, groupes: dict, chemin, telecharger=telecharger, horloge=time.time, fond=True):
+        self.groupes = {cle: list(symboles) for cle, symboles in groupes.items()}
         self.chemin = Path(chemin)
         self._telecharger, self._horloge, self._fond = telecharger, horloge, fond
         self._verrou = threading.Lock()
         self._table = None
         self._en_cours = False
         self._dernier_essai = None
-        self._erreur = None
+        self._pannes = {}
 
     def _charger(self) -> None:
         if self._table is None:
             try:
                 t = json.loads(self.chemin.read_text(encoding="utf-8"))
-                for s in t["series"].values():
+                series = {}
+                for cle, s in t["series"].items():
                     if s["jours"][s["date"]] != s["dernier"]:
                         raise ValueError
-                self._table = {"lu_a": float(t["lu_a"]), "depuis": str(t["depuis"]), "series": t["series"]}
+                    # Un symbole qui n'est plus celui de la configuration ne sert plus.
+                    if s["symbole"] in self.groupes.get(cle, []):
+                        series[cle] = s
+                self._table = {"lu_a": float(t["lu_a"]), "depuis": str(t["depuis"]), "series": series}
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
-                self._table = {}                    # un cache abime se refait
+                self._table = {}                    # un cache abime, ou d'une ancienne version, se refait
 
-    def lire(self, depuis: str, forcer: bool = False) -> dict:
+    def lire(self, depuis: str, forcer: bool = False, d_abord: str = None) -> dict:
         with self._verrou:
             self._charger()
             t, maintenant = self._table, self._horloge()
-            perime = (abs(maintenant - t.get("lu_a", 0.0)) > DUREE_VIE or self.fonds not in t.get("series", {})
+            perime = (abs(maintenant - t.get("lu_a", 0.0)) > DUREE_VIE or bool(self._pannes)
+                      or any(cle not in t.get("series", {}) for cle in self.groupes)
                       or t.get("depuis", "9999") > depuis)
             assez_attendu = (self._dernier_essai is None or forcer
                              or maintenant - self._dernier_essai >= ENTRE_DEUX_ESSAIS)
@@ -431,38 +457,39 @@ class Cours:
                 self._en_cours, self._dernier_essai = True, maintenant
         if essayer:
             if self._fond:
-                threading.Thread(target=self._rafraichir, args=(depuis,), name="cours-pea",
+                threading.Thread(target=self._rafraichir, args=(depuis, d_abord), name="cours-pea",
                                  daemon=True).start()
             else:
-                self._rafraichir(depuis)
+                self._rafraichir(depuis, d_abord)
         with self._verrou:
-            series = self._table.get("series", {})
-            indice = next((s for s in self.indices if s in series), None)
-            return {"fonds": series.get(self.fonds), "indice": series.get(indice),
-                    "en_cours": self._en_cours, "erreur": self._erreur}
+            return {"series": dict(self._table.get("series", {})), "en_cours": self._en_cours,
+                    "pannes": dict(self._pannes)}
 
-    def _rafraichir(self, depuis: str) -> None:
+    def _rafraichir(self, depuis: str, d_abord: str = None) -> None:
         # Dix jours de marge : le cours de la veille d'un pont doit y etre.
         debut = (date.fromisoformat(depuis) - timedelta(days=10)).isoformat()
-        series, panne = {}, None
+        neuves, pannes = {}, {}
         try:
-            for groupe in ([self.fonds], self.indices):
-                for symbole in groupe:
+            for cle in sorted(self.groupes, key=lambda c: c != d_abord):      # le fonds suivi d'abord
+                for symbole in self.groupes[cle]:
                     try:
-                        series[symbole] = self._telecharger(symbole, debut)
+                        neuves[cle] = dict(self._telecharger(symbole, debut), symbole=symbole)
+                        pannes.pop(cle, None)
                         break
                     except Exception as exc:        # reseau, blocage, page changee : jamais fatal
-                        if symbole == self.fonds:
-                            panne = _panne(exc)
+                        pannes[cle] = _panne(exc)
+                if pannes.get(cle) == MUET and not neuves:
+                    # Rien ne repond du tout : inutile d'attendre dix fois de suite.
+                    pannes = {c: MUET for c in self.groupes}
+                    break
             with self._verrou:
-                self._erreur = panne            # sans l'indice, tout le reste marche : pas une panne
-                if self.fonds in series:
-                    if len(series) == 1:            # indice muet : on garde celui d'avant
-                        series.update({s: v for s, v in self._table.get("series", {}).items()
-                                       if s in self.indices})
+                self._pannes = pannes
+                if neuves:
+                    # Une serie muette garde ses anciens cours.
+                    series = dict(self._table.get("series", {}), **neuves)
                     self._table = {"lu_a": self._horloge(), "depuis": depuis, "series": series}
                     texte = json.dumps(self._table)
-            if self.fonds in series:
+            if neuves:
                 try:
                     _ecrire(self.chemin, texte)
                 except (OSError, Refus):
@@ -476,16 +503,20 @@ class Cours:
 # 6. Le copilote
 # =============================================================================
 class Copilote:
-    """Ce que la page PEA demande : l'etat, et cinq gestes qui rendent tous le nouvel etat."""
+    """Ce que la page PEA demande : l'etat, les courbes, et des gestes qui rendent tous le nouvel etat."""
 
-    def __init__(self, cfg: Config, dossier=DOSSIER, cours: Cours = None, horloge=heure_de_paris):
+    def __init__(self, cfg: Config, dossier=DOSSIER, cours: Cours = None, horloge=heure_de_paris, monde=None):
+        from .pea_monde import Monde
+
         self.cfg, self.dossier, self._horloge = cfg, Path(dossier), horloge
-        self.fonds = dict(cfg.get("fonds"))
+        self.fonds = {cle: dict(f, cle=cle) for cle, f in cfg.get("fonds").items()}
         self.minimum = float(cfg.get("ordre.minimum"))
         self.marge = float(cfg.get("ordre.marge_limite"))
         self.plafond = float(cfg.get("versements.plafond"))
-        self.cours = cours or Cours(self.fonds["yahoo"], cfg.get("indice.yahoo") or [],
-                                    self.dossier / "cours.json")
+        groupes = {"fonds:" + cle: [f["yahoo"]] for cle, f in self.fonds.items()}
+        groupes.update({"indice:" + cle: f["indice_yahoo"] for cle, f in self.fonds.items()})
+        self.cours = cours or Cours(groupes, self.dossier / "cours.json")
+        self.monde = monde or Monde(self.fonds[MONDE]["indice_yahoo"], self.dossier / "monde.json")
         self._verrou = threading.RLock()
 
     # -- fichiers ----------------------------------------------------------------
@@ -503,12 +534,24 @@ class Copilote:
             return None
         try:
             r = json.loads(self._chemin_reglages.read_text(encoding="utf-8"))
+            # Un suivi commence avant le choix du fonds est en Europe.
+            suivi = str(r.get("fonds") or EUROPE)
+            if suivi not in self.fonds:
+                raise ValueError("fonds inconnu : %s" % suivi)
             return {"depart": float(r["depart"]), "mensuel": float(r["mensuel"]),
                     "mois": {str(m): float(v) for m, v in (r.get("mois") or {}).items()},
-                    "commence_le": str(r.get("commence_le") or "")}
+                    "commence_le": str(r.get("commence_le") or ""), "fonds": suivi}
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise FichierIllisible("reglages illisibles (%s) : %s. Rien n'a ete modifie."
                                    % (self._chemin_reglages, exc))
+
+    def _journal(self) -> list:
+        ops = lire_journal(self._chemin_journal)
+        inconnus = sorted({o["fonds"] for o in ops} - set(self.fonds))
+        if inconnus:
+            raise FichierIllisible("journal illisible (%s) : fonds inconnu, %s. Rien n'a ete modifie."
+                                   % (self._chemin_journal, ", ".join(inconnus)))
+        return ops
 
     def _ecrire_reglages(self, r: dict) -> None:
         _ecrire(self._chemin_reglages, json.dumps(r, indent=1, sort_keys=True))
@@ -529,39 +572,55 @@ class Copilote:
         cinq_ans = (date.fromisoformat(jour) - timedelta(days=CINQ_ANS)).isoformat()
         return min([o["date"] for o in actives(ops)] + [cinq_ans, RELAIS + "-01"])
 
+    def _lire_cours(self, ops: list, suivi: str, forcer: bool = False) -> dict:
+        jour = self._horloge().date().isoformat()
+        return self.cours.lire(self._depuis(ops, jour), forcer, "fonds:" + suivi)
+
     def indice(self) -> dict:
-        """Les courbes de l'indice depuis 1991, et le sort de versements mensuels aux montants regles."""
+        """Les courbes des deux marches depuis 1991, et le sort de versements mensuels aux montants regles."""
         from . import pea_indice
 
         with self._verrou:
-            r, ops = self._reglages(), lire_journal(self._chemin_journal)
-        connu = self.cours.lire(self._depuis(ops, self._horloge().date().isoformat()))["fonds"]
+            r, ops = self._reglages(), self._journal()
+        series = self._lire_cours(ops, r["fonds"] if r else EUROPE)["series"]
+        jours = {c: [series[g]["jours"] for g in ("fonds:" + c, "indice:" + c) if g in series] for c in self.fonds}
+        monde = self.monde.lire()
         try:
-            return pea_indice.resume(connu["jours"] if connu else None,
-                                     r["depart"] if r else 0.0, r["mensuel"] if r else 0.0)
+            d = pea_indice.resume(jours, monde["lignes"], r["depart"] if r else 0.0, r["mensuel"] if r else 0.0)
         except (OSError, ValueError) as exc:
             raise FichierIllisible("Historique de l'indice illisible : %s" % exc)
+        d["monde"] = {c: monde[c] for c in ("complet", "en_cours", "raison")}
+        d["noms"] = {c: f["court"] for c, f in self.fonds.items()}
+        return d
 
     def etat(self, cours_saisi=None, forcer: bool = False) -> dict:
         maintenant = self._horloge()
         jour = maintenant.date().isoformat()
         mois = jour[:7]
         with self._verrou:
-            reglages = self._reglages()
-            ops = lire_journal(self._chemin_journal)
+            reglages, ops = self._reglages(), self._journal()
         faites = actives(ops)
-        lus = self.cours.lire(self._depuis(ops, jour), forcer)
-        connu = lus["fonds"]
+        suivi = reglages["fonds"] if reglages else EUROPE
+        lus = self._lire_cours(ops, suivi, forcer)
+        series = lus["series"]
+        dernier = {c: series.get("fonds:" + c) for c in self.fonds}
+        connu = dernier[suivi]
         d = {"ok": True, "demarre": reglages is not None, "machine": platform.node() or "inconnue",
              "journal": self._chemin_journal.as_posix(), "aujourdhui": jour, "mois": mois,
-             "fonds": {k: self.fonds.get(k) for k in ("nom", "isin", "mnemonique", "indice")},
              "minimum": self.minimum,
+             "choix": [dict({k: f.get(k) for k in ("cle", "court", "nom", "isin", "mnemonique", "frais",
+                                                   "indice", "contenu")},
+                            cours=dernier[c]["dernier"] if dernier[c] else None,
+                            date=dernier[c]["date"] if dernier[c] else None)
+                       for c, f in self.fonds.items()],
              "cours": {"valeur": connu["dernier"] if connu else None,
                        "date": connu["date"] if connu else None,
                        "vieux": bool(connu) and _seances(connu["date"], jour) > SEANCES_VIEUX,
-                       "saisi": None, "en_cours": lus["en_cours"], "erreur": lus["erreur"]}}
+                       "saisi": None, "en_cours": lus["en_cours"], "erreur": lus["pannes"].get("fonds:" + suivi)}}
         if reglages is None:
             return d
+        f = self.fonds[suivi]
+        d["fonds"] = {k: f.get(k) for k in ("cle", "court", "nom", "isin", "mnemonique", "indice")}
         if cours_saisi not in (None, ""):
             c = nombre(cours_saisi, "Cours")
             if c <= 0:
@@ -574,10 +633,11 @@ class Copilote:
         s = solde(ops)
         du_mois, verse = prevu(reglages, ops, mois), verse_pendant(ops, mois)
         a_verser = round(max(0.0, du_mois - verse), 2)
-        achetees = sum(o["parts"] for o in faites if o["operation"] == ACHAT and o["date"][:7] == mois)
+        achats = solde([o for o in faites if o["operation"] == ACHAT and o["date"][:7] == mois])["parts"]
         suivant = mois_suivant(mois)
-        d["reglages"] = {"mensuel": reglages["mensuel"], "depart": reglages["depart"]}
-        d["ce_mois"] = {"prevu": du_mois, "verse": verse, "a_verser": a_verser, "parts": achetees,
+        d["reglages"] = {"mensuel": reglages["mensuel"], "depart": reglages["depart"], "fonds": suivi}
+        d["ce_mois"] = {"prevu": du_mois, "verse": verse, "a_verser": a_verser, "parts": sum(achats.values()),
+                        "achats": [{"parts": n, "mnemonique": self.fonds[c]["mnemonique"]} for c, n in achats.items()],
                         "premier": premier_mois(ops, mois), "nom": mois_long(mois),
                         "suivant": mois_long(suivant), "prevu_suivant": prevu(reglages, ops, suivant)}
         prix = d["cours"]["saisi"] or d["cours"]["valeur"]
@@ -585,34 +645,40 @@ class Copilote:
                       if prix else None)
         d["titre"] = self._titre(d)
         # -- le compte -------------------------------------------------------------
-        repere = d["cours"]["valeur"] or d["cours"]["saisi"]
-        valeur = (s["especes"] + s["parts"] * (repere or 0.0)) if repere or not s["parts"] else None
+        lignes = []
+        for c, n in s["parts"].items():
+            x = dernier[c]["dernier"] if dernier[c] else (d["cours"]["saisi"] if c == suivi else None)
+            lignes.append({"fonds": c, "mnemonique": self.fonds[c]["mnemonique"], "parts": n, "cours": x,
+                           "valeur": None if x is None else round(n * x, 2), "prix_moyen": s["cout"][c] / n})
+        inconnue = any(l["valeur"] is None for l in lignes)
+        valeur = None if inconnue else round(s["especes"] + sum(l["valeur"] for l in lignes), 2)
         d["compte"] = {"verse": s["verse"], "plafond": self.plafond, "especes": s["especes"],
-                       "parts": s["parts"], "frais": s["frais"],
-                       "prix_moyen": s["achats"] / s["parts"] if s["parts"] else None,
-                       "valeur": None if valeur is None else round(valeur, 2),
-                       "gain": None if valeur is None else round(valeur - s["verse"], 2)}
-        d["indice"] = {"nom": self.cfg.get("indice.nom"),
-                       "comparaison": contre_indice(ops, connu["jours"] if connu else None,
-                                                    lus["indice"]["jours"] if lus["indice"] else None),
-                       "disponible": lus["indice"] is not None}
-        d["operations"] = sorted(ops, key=lambda o: (o["date"], o["id"]), reverse=True)
+                       "lignes": lignes, "parts": sum(s["parts"].values()), "frais": s["frais"],
+                       "valeur": valeur, "gain": None if valeur is None else round(valeur - s["verse"], 2)}
+        jours = {g: x["jours"] for g, x in series.items()}
+        suivis = {o["fonds"] for o in faites if o["operation"] == VERSEMENT} or {suivi}
+        d["indice"] = {"noms": [self.fonds[c]["indice"] for c in self.fonds if c in suivis],
+                       "comparaison": contre_indice(ops, {c: jours.get("fonds:" + c) for c in self.fonds},
+                                                    {c: jours.get("indice:" + c) for c in self.fonds}),
+                       "disponible": all("indice:" + c in series for c in suivis)}
+        d["operations"] = [dict(o, mnemonique=self.fonds[o["fonds"]]["mnemonique"])
+                           for o in sorted(ops, key=lambda o: (o["date"], o["id"]), reverse=True)]
         d["csv"] = texte_journal(ops)           # la copie de sauvegarde, a l'identique du fichier
         return d
 
     def _titre(self, d: dict) -> str:
-        m, o = d["ce_mois"], d["ordre"]
+        m, o, code = d["ce_mois"], d["ordre"], d["fonds"]["mnemonique"]
         nom = m["nom"][0].upper() + m["nom"][1:]
         verser = "verse %s%s" % ("encore " if m["verse"] else "", euros(m["a_verser"]))
         if o is None:
             return ("%s : %s. Il manque le cours du fonds pour calculer l'achat." % (nom, verser)
                     if m["a_verser"] else "%s : il manque le cours du fonds." % nom)
         if m["a_verser"] and o["parts"]:
-            return "%s : %s, puis achete %s." % (nom, verser, _parts(o["parts"]))
+            return "%s : %s, puis achete %s de %s." % (nom, verser, _parts(o["parts"]), code)
         if m["a_verser"]:
             return "%s : %s. Trop peu pour acheter ce mois-ci." % (nom, verser)
         if o["parts"]:
-            return "%s : achete %s%s." % (nom, _parts(o["parts"]), " de plus" if m["parts"] else "")
+            return "%s : achete %s de %s%s." % (nom, _parts(o["parts"]), code, " en plus" if m["parts"] else "")
         if m["verse"] or m["parts"]:
             return ("C'est fait pour %s. En %s : verse %s."
                     % (m["nom"], m["suivant"], euros(m["prevu_suivant"])) if m["prevu_suivant"]
@@ -620,15 +686,25 @@ class Copilote:
         return "%s : rien a faire." % nom
 
     # -- gestes ------------------------------------------------------------------
-    def commencer(self, depart, mensuel) -> dict:
+    def commencer(self, depart, mensuel, fonds=None) -> dict:
         with self._verrou:
             if self._reglages() is not None:
                 raise Refus("Le suivi a deja commence sur cette machine.")
+            fonds = self._fonds(fonds)
             depart, mensuel = self._montant(depart, "Premier versement"), self._montant(mensuel, "Versement mensuel")
             if depart <= 0:
                 raise Refus("Premier versement : montant positif attendu.")
-            self._ecrire_reglages({"depart": depart, "mensuel": mensuel, "mois": {},
+            self._ecrire_reglages({"depart": depart, "mensuel": mensuel, "mois": {}, "fonds": fonds,
                                    "commence_le": self._horloge().isoformat(timespec="seconds")})
+        return self.etat()
+
+    def suivre(self, fonds) -> dict:
+        """Change le fonds des PROCHAINS achats. Les parts deja achetees restent : on ne vend jamais."""
+        fonds = self._fonds(fonds)
+        with self._verrou:
+            r = self._commence()
+            r["fonds"] = fonds
+            self._ecrire_reglages(r)
         return self.etat()
 
     def regler(self, montant, garder=False) -> dict:
@@ -636,7 +712,7 @@ class Copilote:
         montant = self._montant(montant, "Montant du mois")
         mois = self._horloge().date().isoformat()[:7]
         with self._verrou:
-            r, ops = self._commence(), lire_journal(self._chemin_journal)
+            r, ops = self._commence(), self._journal()
             autres = solde(ops)["verse"] - verse_pendant(ops, mois)
             if autres + montant > self.plafond + CENT:
                 raise Refus("Avec %s ce mois-ci, le total verse atteindrait %s, au-dessus du plafond "
@@ -659,7 +735,7 @@ class Copilote:
         attendu = None if attendu is None else nombre(attendu, "Montant")
         mois = self._horloge().date().isoformat()[:7]
         with self._verrou:
-            r, ops = self._commence(), lire_journal(self._chemin_journal)
+            r, ops = self._commence(), self._journal()
             montant = round(prevu(r, ops, mois) - verse_pendant(ops, mois), 2)
             if montant <= 0:
                 raise Refus("Le versement de %s est deja dans le journal. Pour en ajouter un, augmente "
@@ -667,12 +743,16 @@ class Copilote:
             if attendu is not None and abs(attendu - montant) > CENT:
                 raise Refus("Le montant du mois a change (%s a verser) : relis la page avant de "
                             "continuer." % euros(montant))
-            self._ajouter(ops, {"date": jour, "operation": VERSEMENT, "montant": montant,
+            self._ajouter(ops, {"date": jour, "operation": VERSEMENT, "fonds": r["fonds"], "montant": montant,
                                 "parts": 0, "prix": 0.0, "frais": 0.0})
         return self.etat()
 
-    def acheter(self, jour, parts, prix, frais=0.0) -> dict:
-        """Note un achat execute : ce que la banque a vraiment fait, pas ce qui etait prevu."""
+    def acheter(self, jour, parts, prix, frais=0.0, fonds=None) -> dict:
+        """Note un achat execute : ce que la banque a vraiment fait, pas ce qui etait prevu.
+
+        `fonds` est celui que la page affichait. Si un autre onglet en a change
+        entre-temps, on refuse : l'achat serait note sur le mauvais fonds.
+        """
         jour = self._jour(jour)
         n = nombre(parts, "Parts")
         if n != int(n) or n < 1:
@@ -683,22 +763,25 @@ class Copilote:
             raise Refus("Prix par part : nombre positif attendu." if prix <= 0
                         else "Frais : nombre positif ou nul attendu.")
         with self._verrou:
-            self._commence()
-            ops = lire_journal(self._chemin_journal)
-            connu = self.cours.lire(self._depuis(ops, jour))["fonds"]
+            r = self._commence()
+            if fonds is not None and fonds != r["fonds"]:
+                raise Refus("Le fonds suivi a change (%s) : relis la page avant de continuer."
+                            % self.fonds[r["fonds"]]["mnemonique"])
+            ops = self._journal()
+            connu = self._lire_cours(ops, r["fonds"])["series"].get("fonds:" + r["fonds"])
             repere = cloture(connu["jours"], jour) if connu else None
             if repere and abs(prix / repere - 1.0) > ECART_PRIX_MAX:
-                raise Refus("Prix de %s, alors que le fonds cotait %s : verifie la saisie."
-                            % (prix_fr(prix), prix_fr(repere)))
-            self._ajouter(ops, {"date": jour, "operation": ACHAT, "parts": int(n), "prix": prix,
-                                "frais": frais, "montant": round(int(n) * prix + frais, 2)})
+                raise Refus("Prix de %s, alors que %s cotait %s : verifie la saisie."
+                            % (prix_fr(prix), self.fonds[r["fonds"]]["mnemonique"], prix_fr(repere)))
+            self._ajouter(ops, {"date": jour, "operation": ACHAT, "fonds": r["fonds"], "parts": int(n),
+                                "prix": prix, "frais": frais, "montant": round(int(n) * prix + frais, 2)})
         return self.etat()
 
     def annuler(self, identifiant) -> dict:
         """Annule une ligne du journal. Elle y reste, avec la date de l'annulation."""
         with self._verrou:
             self._commence()
-            ops = lire_journal(self._chemin_journal)
+            ops = self._journal()
             cible = next((o for o in ops if o["id"] == identifiant and not o["annule_le"]), None)
             if cible is None:
                 raise Refus("Cette ligne n'est plus dans le journal.")
@@ -712,6 +795,11 @@ class Copilote:
         return self.etat()
 
     # -- controles des saisies ---------------------------------------------------
+    def _fonds(self, x) -> str:
+        if not isinstance(x, str) or x not in self.fonds:
+            raise Refus("Choisis un fonds : %s." % " ou ".join(f["court"] for f in self.fonds.values()))
+        return x
+
     def _montant(self, x, nom: str) -> float:
         v = round(nombre(x, nom), 2)
         if v < 0:
@@ -749,10 +837,11 @@ class Copilote:
             return 400, "requete illisible"
         c = corps.get
         gestes = {"etat": None, "indice": None,
-                  "commencer": lambda: self.commencer(c("depart"), c("mensuel")),
+                  "commencer": lambda: self.commencer(c("depart"), c("mensuel"), c("fonds")),
+                  "fonds": lambda: self.suivre(c("fonds")),
                   "montant": lambda: self.regler(c("montant"), c("garder") is True),
                   "versement": lambda: self.verser(c("date"), c("montant")),
-                  "achat": lambda: self.acheter(c("date"), c("parts"), c("prix"), c("frais")),
+                  "achat": lambda: self.acheter(c("date"), c("parts"), c("prix"), c("frais"), c("fonds")),
                   "annuler": lambda: self.annuler(c("id"))}
         if route not in gestes:
             return 404, "route inconnue"

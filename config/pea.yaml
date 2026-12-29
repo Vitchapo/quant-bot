@@ -4,23 +4,41 @@
 # Pas de filtre : docs/protocole_filtre_200_jours.md, 4 criteres sur 5 le
 # 27 decembre 2026, il en fallait 5.
 #
-# AUCUN MONTANT PERSONNEL ICI : ce depot est public. Ce que tu verses se regle
-# dans l'onglet PEA du tableau de bord et reste dans data/pea/, hors du depot.
+# AUCUN MONTANT PERSONNEL ICI : ce depot est public. Ce que tu verses et le
+# fonds que tu suis se reglent dans l'onglet PEA du tableau de bord et restent
+# dans data/pea/, hors du depot.
 # ---------------------------------------------------------------------------
-fonds:
-  nom: "Amundi PEA MSCI Europe"
-  isin: FR0013412038
-  mnemonique: PCEU
-  yahoo: PCEU.PA          # Euronext Paris, en euros
-  indice: MSCI Europe
 
-# L'indice, vu a travers un autre fonds qui le suit de pres : iShares Core MSCI
-# Europe (IE00B4K48X80), 0,12 % de frais par an, dividendes reinvestis, en euros.
-# Le meme fonds sur trois places : la premiere qui repond sert. Amsterdam
-# d'abord, qui ferme a la meme heure que Paris.
-indice:
-  nom: "iShares Core MSCI Europe"
-  yahoo: [IMAE.AS, EUNK.DE, SMEA.MI]
+# Les fonds entre lesquels choisir, tous deux dans la selection que BoursoBank
+# laisse acheter sans courtage (decembre 2026). Le PREMIER est celui des suivis
+# commences avant que le choix existe.
+#
+# indice_yahoo : l'indice, vu a travers un autre fonds, plus ancien, qui le suit
+# de pres et reinvestit ses dividendes, en euros. Le meme fonds sur trois places,
+# la premiere qui repond sert. Amsterdam d'abord : elle ferme avec Paris.
+fonds:
+  europe:
+    court: Europe
+    nom: "Amundi PEA MSCI Europe"
+    isin: FR0013412038
+    mnemonique: PCEU
+    yahoo: PCEU.PA
+    frais: 0.0015                                 # par an
+    indice: MSCI Europe
+    indice_yahoo: [IMAE.AS, EUNK.DE, SMEA.MI]     # iShares Core MSCI Europe, IE00B4K48X80
+    # MSCI, 30 novembre 2026
+    contenu: "384 societes d'Europe : Royaume-Uni 23 %, Suisse 15 %, France 15 %"
+  monde:
+    court: Monde
+    nom: "Amundi PEA Monde (MSCI World)"
+    isin: FR001400U5Q4
+    mnemonique: DCAM
+    yahoo: DCAM.PA
+    frais: 0.0020
+    indice: MSCI World
+    indice_yahoo: [IWDA.AS, EUNL.DE, SWDA.MI]     # iShares Core MSCI World, IE00B4L5Y983
+    # MSCI, 30 novembre 2026
+    contenu: "1 249 societes de 23 pays developpes : Etats-Unis 73 %, Japon 6 %, Royaume-Uni 4 %"
 
 ordre:
   minimum: 100            # euros. BoursoBank refuse un achat d'ETF plus petit (octobre 2026)
