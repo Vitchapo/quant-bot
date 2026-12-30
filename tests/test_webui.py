@@ -103,3 +103,12 @@ def test_le_choix_du_fonds_reste_a_l_utilisateur():
     assert 'europe: "--series-1", sans_risque: "--series-2", monde: "--series-3"' in page
     # Le nom du fonds accompagne toujours un nombre de parts, sinon on melange les deux.
     assert "peaPartsFonds(c.lignes)" in page and "peaPartsFonds([l])" in page
+
+
+def test_la_vue_operations_est_cachee_pas_retiree():
+    """En pause depuis le 30 decembre 2026 : l'onglet disparait, tout le reste demeure."""
+    page = _page()
+    assert '<button id="vue-ops" aria-pressed="false" hidden>' in page
+    # Un navigateur qui l'avait retenue retombe sur l'Analyse au lieu d'ouvrir une vue sans onglet.
+    assert 'if (v === "ops" && el("vue-ops").hidden) v = "analyse";' in page
+    assert 'id="ops"' in page and "/api/ops/etat" in page

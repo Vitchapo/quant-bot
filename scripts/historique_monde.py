@@ -105,10 +105,15 @@ def main(argv=None, dire=print, construire=pea_monde.construire, cours=lire_les_
         dire("  vrai fonds : %s, depuis %s" % (d["symbole"], pea.mois_long(d["fonds_depuis"])))
         c = d["controle"]
         if c and "correlation" in c:
-            dire(("  controle sur %d mois communs : correlation %.3f (il faut %.2f) ; le calcul depasse le vrai fonds de "
-                  "%.2f point(s) par an" % (c["mois"], c["correlation"], pea_monde.CORRELATION_MIN, 100 * c["ecart"])).replace(".", ","))
-            if c["ok"]:
-                dire(("  retenue sur les annees d'avant : %.2f %% par an" % (100 * c["retenue"])).replace(".", ","))
+            dire(("  controle sur %d mois communs : correlation %.3f (il faut %.2f), ecart %+.2f point par an"
+                  % (c["mois"], c["correlation"], pea_monde.CORRELATION_MIN, 100 * c["ecart"])).replace(".", ","))
+        if c and "recalage" in c:
+            dire(("  avant 2009 : recale chaque annee sur l'indice officiel (correction la plus forte : %+.1f %% en %d), "
+                  "moins %.2f %% de frais par an" % (100 * c["recalage"]["correction"], c["recalage"]["annee"],
+                                                     100 * pea_monde.FRAIS)).replace(".", ","))
+        if c and c.get("fiche") and c["fiche"]["calcul"] is not None:
+            dire(("  depuis %s : %.2f %% par an ; la fiche de MSCI dit %.2f %%"
+                  % (c["fiche"]["depuis"][:4], 100 * c["fiche"]["calcul"], 100 * c["fiche"]["msci"])).replace(".", ","))
         if d["complet"]:
             pea._ecrire(Path(dossier) / "monde.json", json.dumps(d))
             dire("  %d mois, de %s a %s -> %s" % (len(lignes), lignes[0][0], lignes[-1][0], (Path(dossier) / "monde.json").as_posix()))

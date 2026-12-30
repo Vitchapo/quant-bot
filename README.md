@@ -82,6 +82,10 @@ entre les deux est la seule mesure non biaisée de ce que la sélection apporte.
 
 ### Trois vues : Analyse, Opérations et PEA
 
+> La vue **Opérations** est cachée depuis le 30 décembre 2026 : elle est en pause.
+> Seul l'affichage change ; le code, les routes et le robot restent les mêmes. Pour
+> la remettre, enlever `hidden` du bouton `vue-ops` dans `src/quantbot/webui.py`.
+
 Le sélecteur en haut de page passe de l'**Analyse** — backtests, mesure
 d'edge, tout ce qui précède — aux **Opérations**, qui remplacent la ligne de
 commande pour le quotidien :
@@ -133,11 +137,12 @@ placement sans risque. Un tableau dit ce que les montants réglés seraient deve
 sur 1, 5, 10 et 15 ans, pour tous les mois de départ possibles.
 
 L'Europe vient des données du test du filtre (`docs/filtre_sortie_brute.txt`). Le
-monde d'avant 2009 vient de la bibliothèque de Kenneth French, dont les conditions
-interdisent de redistribuer les données : **rien n'en est dans le dépôt**. Chaque
-machine les télécharge elle-même la première fois, les contrôle contre un vrai
-fonds, et garde le résultat dans `data/pea/`. Pour le faire à la main et lire le
-contrôle :
+monde d'avant 2009 suit les rendements officiels du MSCI World, année par année ;
+la forme de la courbe à l'intérieur de chaque année vient de la bibliothèque de
+Kenneth French, dont les conditions interdisent de redistribuer les données :
+**rien n'en est dans le dépôt**. Chaque machine les télécharge elle-même la
+première fois, les contrôle contre un vrai fonds et contre la fiche de MSCI, et
+garde le résultat dans `data/pea/`. Pour le faire à la main et lire le contrôle :
 
 ```bash
 python scripts/historique_monde.py

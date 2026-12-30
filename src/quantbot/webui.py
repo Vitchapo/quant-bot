@@ -3686,8 +3686,8 @@ function renderPeaIndice() {
     }), function (c, i) { return i > 2 ? "texte" : ""; });
   poserTexte(el("pea-indice-note"), peaEuros(x.mise) + " places d'un coup au debut de la periode. Retour au sommet : " +
     "la duree sous le niveau d'avant la chute. " +
-    (jour ? "" : "Un point par mois" + (p.ans === "tout" ? " ; au jour le jour, les pires chutes ont atteint 59" +
-                                        NB + "%, en Europe comme dans le monde" : "") + ". ") +
+    (jour ? "" : "Un point par mois" + (p.ans === "tout" ? " ; au jour le jour et sans frais, MSCI compte 59" + NB +
+                                        "% de chute au pire, en Europe comme dans le monde" : "") + ". ") +
     "Une meme hauteur vaut partout le meme pourcentage (echelle logarithmique).");
 
   // Vue tableau : la derniere valeur de chaque annee, ou de chaque mois sur un an.
@@ -3842,6 +3842,7 @@ document.addEventListener("visibilitychange", function () {
 
 // -- bascule entre les trois vues ------------------------------------------
 function setVue(v) {
+  if (v === "ops" && el("vue-ops").hidden) v = "analyse";    // vue cachee, mais encore retenue par le navigateur
   document.body.dataset.vue = v;
   el("vue-analyse").setAttribute("aria-pressed", v === "analyse");
   el("vue-ops").setAttribute("aria-pressed", v === "ops");
@@ -3940,7 +3941,8 @@ PAGE = """<!doctype html>
   <span class="spacer"></span>
   <span class="niveau" id="nav-vue">
     <button id="vue-analyse" aria-pressed="true">Analyse</button>
-    <button id="vue-ops" aria-pressed="false">Operations<span id="vue-ops-pastille" hidden></span></button>
+    <!-- Operations : en pause depuis le 30 decembre 2026. Cachee, pas retiree : enlever `hidden` la remet. -->
+    <button id="vue-ops" aria-pressed="false" hidden>Operations<span id="vue-ops-pastille" hidden></span></button>
     <button id="vue-pea" aria-pressed="false">PEA</button>
   </span>
   <span class="niveau" id="nav-niveau">
@@ -4475,11 +4477,12 @@ PAGE = """<!doctype html>
         <details class="plus" style="margin-top:12px"><summary>D'ou viennent ces chiffres</summary>
           <p>Europe : le fonds europeen de Vanguard, converti en euros, dividendes reinvestis et frais
             compris. Ce sont les donnees du test du filtre (docs/protocole_filtre_200_jours.md).</p>
-          <p>Monde : depuis octobre 2009, le fonds iShares Core MSCI World. Avant, le marche des 23 pays
-            developpes de Kenneth French (universite de Dartmouth), converti en euros et diminue de l'ecart
-            mesure avec le vrai fonds. La meme methode, essayee sur l'Europe de 1991 a 2009, tombe a 0,1 point
-            par an du vrai fonds. Ces donnees ne sont pas redistribuables : cette machine les a telechargees
-            elle-meme, elles ne sont pas dans le depot.</p>
+          <p>Monde : depuis octobre 2009, le fonds iShares Core MSCI World. Avant, les rendements officiels
+            du MSCI World, annee par annee, convertis en euros et diminues des frais du fonds ; entre deux fins
+            d'annee, la courbe suit le marche des 23 pays developpes de Kenneth French (universite de
+            Dartmouth). La meme methode, essayee sur l'Europe, finit 0,3 point par an sous le vrai fonds de 1991
+            a 2009, avec les memes krachs. Les donnees de Kenneth French ne sont pas redistribuables : cette
+            machine les a telechargees elle-meme, elles ne sont pas dans le depot.</p>
           <p>Sur un et cinq ans, jour par jour : le fonds PEA ou, s'il est trop jeune, le fonds iShares du
             meme indice, d'apres Yahoo.</p>
           <p>Sans risque : un placement au taux a 3 mois entre banques, sans frais, a peu pres ce que
